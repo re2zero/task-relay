@@ -33,7 +33,8 @@ RELAY_DIRNAME = ".relay"
 PLAN_TEMPLATE = """# 项目计划：{name}
 
 <!-- 本文件是接力的「计划层」真相源：里程碑完成就勾选，决策与死路只追加不删改。
-     全部完成或终止时：在文件顶部加入 RELAY:EXIT 注释标记，无人值守链式会话据此停止。 -->
+     全部完成或终止时：在文件顶部另起一行写入「退出标记」——HTML 注释内写 RELAY:EXIT
+     （格式见仓库 README / /relay complete 的指引），无人值守链式会话据此停止。 -->
 
 ## 目标与范围
 <一句话目标；明确不做什么（Out of scope）>
@@ -74,7 +75,10 @@ def relay_dir():
 
 
 def plugin_script_hint():
-    """钩子环境里有 ZCODE_PLUGIN_ROOT / CLAUDE_PLUGIN_ROOT，用它给出脚本绝对路径。"""
+    """通用安装（BitFun 等）用 RELAY_CLI 指路；钩子环境优先插件根变量。"""
+    direct = os.environ.get("RELAY_CLI")
+    if direct:
+        return direct
     root = os.environ.get("ZCODE_PLUGIN_ROOT") or os.environ.get("CLAUDE_PLUGIN_ROOT")
     if root:
         return os.path.join(root, "scripts", "relay.py")
@@ -103,8 +107,10 @@ def save_state(state):
 
 
 def current_session_id(stdin=None):
-    if stdin and stdin.get("session_id"):
-        return stdin["session_id"]
+    if stdin:
+        for key in ("session_id", "sessionId", "thread_id", "conversation_id", "id"):
+            if stdin.get(key):
+                return stdin[key]
     return os.environ.get("CLAUDE_SESSION_ID") or os.environ.get("ZCODE_SESSION_ID")
 
 
@@ -323,7 +329,7 @@ def hook_session_start():
     sid = current_session_id(stdin)
     entry = register_session(state, sid)
     save_state(state)
-    reason = stdin.get("reason") or "startup"
+    reason = stdin.get("reason") or stdin.get("source") or "startup"
     if state.get("status") != "active":
         out_json({})
         return
@@ -376,6 +382,9 @@ def main():
         print(__doc__)
         return
     cmd, rest = argv[0], argv[1:]
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__)
+        return
     table = {
         "init": cmd_init,
         "status": cmd_status,

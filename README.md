@@ -15,7 +15,7 @@
 | ZCode | `adapters/zcode-plugin` | ✅ SessionStart（含 compact） | ✅ Stop | ✅ /relay | ✅ zcode.cjs -p | ✅ 已验证 |
 | Claude Code | `adapters/claude-code-plugin` | ✅（同形钩子） | ✅ | ✅ | ✅ claude -p | ⚠️ 未实测 |
 | pi / omp | `adapters/universal` | —（AGENTS.md 自律） | — | — | custom 模板 | ⚠️ 片段可用 |
-| BitFun 等其他 | `adapters/universal` | —（AGENTS.md 自律） | — | — | custom 模板 | ⚠️ 片段可用 |
+| BitFun | `adapters/bitfun` | ✅ SessionStart | ✅ Stop | —（说「接力」） | ✅ exec --auto | ⚠️ 未实测 |
 
 > pi 有 TypeScript 扩展系统、omp（Oh My Pi）是 pi 分支、BitFun 读 AGENTS.md——三家都具备做完整适配的条件，欢迎按 [docs/ADAPTERS.md](docs/ADAPTERS.md) 贡献。
 
@@ -27,7 +27,15 @@
 2. 个人 → dev-zero-relay → 会话接力 → 安装。
 3. 项目里发 `/relay init` 开始；上下文将满按提示交接；新会话说「接力」或 `/relay next` 续作。
 
-### 任意宿主（pi / omp / BitFun / …）
+### BitFun（OpenBitFun）
+
+```bash
+bash adapters/bitfun/install.sh   # 用户级钩子：开场注入 + 收尾拦回（幂等，可 --uninstall）
+```
+
+然后在被接力项目里对 agent 说「初始化接力计划」（或把 universal 片段并入项目 AGENTS.md 更稳）。
+
+### 任意宿主（pi / omp / …）
 
 1. 克隆本仓库到任意位置；
 2. 把 [`adapters/universal/SNIPPET-AGENTS.md`](adapters/universal/SNIPPET-AGENTS.md) 内容并入项目的 `AGENTS.md`（或该宿主对应的指令文件），把其中的 `RELAY_CLI` 改成你克隆的 `core/relay.py` 绝对路径；
@@ -39,6 +47,7 @@
 cd <被接力项目>
 bash <仓库>/core/relay-chain.sh 8                      # 默认 ZCode 无头链
 RELAY_AGENT=claude bash <仓库>/core/relay-chain.sh 8   # Claude Code 无头链
+RELAY_AGENT=bitfun bash <仓库>/core/relay-chain.sh 8   # BitFun 无头链（openbitfun exec --auto）
 RELAY_AGENT=custom RELAY_AGENT_CMD='<宿主CLI> -p "{prompt}"' bash <仓库>/core/relay-chain.sh 2
 ```
 

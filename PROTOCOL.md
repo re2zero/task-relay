@@ -30,7 +30,7 @@
 
 - 出现压缩预警，或判断剩余上下文不足以再完成一个完整里程碑：**立即交接三步**，并请用户开新会话接力。
 - 被自动压缩后：核对压缩前进展是否已落盘，漏的补进 HANDOFF。
-- 无人值守：用 `core/relay-chain.sh` 循环开全新无头会话；`PLAN.md` 顶部出现 `RELAY:EXIT` 标记或 `state.json` `status=done` 即停，轮数上限熔断。
+- 无人值守：用 `core/relay-chain.sh` 循环开全新无头会话；`PLAN.md` 顶部出现 `<!-- RELAY:EXIT -->`（精确 HTML 注释形式）或 `state.json` `status=done` 即停，轮数上限熔断。
 
 ## 4. HANDOFF 模板
 

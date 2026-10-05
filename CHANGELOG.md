@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — 2026-10-05
+
+- **修复**：PLAN 模板注释含 "RELAY:EXIT" 字样，导致无头链对全新计划误判"已完成"而秒退；停机条件改为精确匹配 HTML 注释形式 `<!-- RELAY:EXIT -->`，模板与提示词措辞同步收敛。
+- **新增 BitFun（OpenBitFun）适配** `adapters/bitfun/`：用户级 hooks.json 安装器（SessionStart 开场注入 + Stop 收尾拦回，合并式/幂等/可卸载/可升级）、`RELAY_AGENT=bitfun` 无头链预设（`openbitfun exec --auto`）。依据其 agent-hooks 文档（与 Codex 同名同形），未实机测试。
+- relay.py：新增 `-h/--help`；stdin 会话字段兼容 `session_id/sessionId/thread_id/conversation_id`；SessionStart 原因字段兼容 `reason/source`；支持 `RELAY_CLI` 环境变量指路（通用安装用）。
+- 文档：ADAPTERS.md 补 BitFun 实查机制笔记；README 宿主矩阵与快速开始更新；universal 片段补「计划完成」动作。
+
 ## 0.2.0 — 2026-10-05
 
 - 重构为多宿主 monorepo：`core/`（规范源）+ `adapters/{zcode-plugin, claude-code-plugin, universal}`。

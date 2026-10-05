@@ -34,14 +34,19 @@ adapters/<host>-plugin/
 - 钩子事件与 ZCode 同形且另有 `PreCompact` 可做压缩前强交接（增强点）；钩子用 `type:"command"` 的 shell 字符串形式 + `${CLAUDE_PLUGIN_ROOT}`；清单 `.claude-plugin/plugin.json`。
 - 无头：`claude -p <prompt>`。
 
+### BitFun / OpenBitFun（GCWing/BitFun）
+- Rust 运行时 + Tauri 桌面，可执行名 `openbitfun`；hooks 与 **Codex 同名同形**（"A Codex hook script runs in OpenBitFun unchanged"）。
+- 事件含 `SessionStart`（stdin 带 `source`）、`Stop`、`PreCompact/PostCompact`、`SessionEnd`、`SubagentStart/Stop` 等 11 种。
+- hooks.json 与 ZCode 插件同构：`{"hooks":{"<Event>":[{"matcher","hooks":[{"type":"command","command"}]}]}}`；stdout 支持 `hookSpecificOutput.additionalContext` 与 `decision/reason`；退出码 0/2 语义相同。
+- 配置位置：用户级 `~/.config/openbitfun/config/hooks.json`（默认启用）；项目级 `<workspace>/.openbitfun/config/hooks.json`（需 `app.hooks.project_hooks_enabled:true`，默认关）。
+- 无头：`openbitfun exec "<prompt>" --auto`（`--auto` 批准工具授权）；会话作用域=cwd；`openbitfun sessions list` 可列会话。
+- 适配：`adapters/bitfun/install.sh` 把 SessionStart/Stop 装到用户级（合并式、幂等、可 `--uninstall`）。stdin 会话 id 字段待实机确认（缺失时账本退化为 adhoc，注入不受影响）。
+
 ### pi（badlogic）
 - TypeScript 扩展系统（可加工具/自定义 UI），项目指令读 AGENTS.md → universal 片段直接可用；完整适配可写扩展实现集成点 1/2/3。无头调用方式待确认后可加 `RELAY_AGENT=pi` 预设。
 
 ### omp（Oh My Pi，can1357/oh-my-pi）
 - pi 的增强分支（终端原生，60+ provider），扩展机制大概率同源 pi；同上。
-
-### BitFun / OpenBitFun（GCWing/BitFun）
-- Rust 运行时 + Tauri 桌面；有 AGENTS.md 项目指令约定 → universal 片段直接可用；钩子/无头机制待查其文档。
 
 ## 新增宿主 PR 清单
 

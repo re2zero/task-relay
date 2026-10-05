@@ -10,14 +10,15 @@
 # 选择执行宿主：
 #   RELAY_AGENT=zcode   （默认）node <ZCODE_CLI> -p <提示词> --cwd <项目>
 #   RELAY_AGENT=claude  claude -p <提示词>（cd 到项目目录执行）
+#   RELAY_AGENT=bitfun  openbitfun exec <提示词> --auto（cd 到项目目录执行）
 #   RELAY_AGENT=custom  必须提供 RELAY_AGENT_CMD 模板，{prompt}/{cwd} 为占位符，如：
 #                       RELAY_AGENT_CMD='omp -p "{prompt}" --cwd "{cwd}"'
-#                       （pi / omp / BitFun 等宿主确认其无头调用方式后即可接入）
+#                       （pi / omp 等宿主确认其无头调用方式后即可接入）
 # 其他环境变量：
 #   ZCODE_CLI（默认 /opt/ZCode/resources/glm/zcode.cjs）、CLAUDE_BIN（默认 claude）、
-#   PROJECT_DIR、RELAY_PROMPT（覆盖每轮提示词正文）
+#   BITFUN_BIN（默认 openbitfun）、PROJECT_DIR、RELAY_PROMPT（覆盖每轮提示词正文）
 # 退出条件（任一）：
-#   1) .relay/PLAN.md 顶部出现 RELAY:EXIT 标记
+#   1) .relay/PLAN.md 顶部出现退出标记：<!-- RELAY:EXIT -->（精确 HTML 注释形式）
 #   2) .relay/state.json 的 status == "done"
 #   3) 达到最大轮数（熔断，防死循环）
 # 首次使用建议 `bash relay-chain.sh 1` 干跑一轮，确认该宿主无头会话内协议已生效。
@@ -49,6 +50,9 @@ run_agent() { # $1 = 本轮完整提示词
     claude)
       (cd "$PROJECT" && "${CLAUDE_BIN:-claude}" -p "$1")
       ;;
+    bitfun)
+      (cd "$PROJECT" && "${BITFUN_BIN:-openbitfun}" exec "$1" --auto)
+      ;;
     custom)
       _cmd="${RELAY_AGENT_CMD:?custom 需设置 RELAY_AGENT_CMD，{prompt}/{cwd} 为占位符}"
       _cmd="${_cmd//\{prompt\}/$1}"
@@ -61,11 +65,11 @@ run_agent() { # $1 = 本轮完整提示词
   esac
 }
 
-ROUND_PROMPT="${RELAY_PROMPT:-先读 .relay/PLAN.md 与 .relay/journal/ 下最新交接文档，按项目接力协议继续推进当前里程碑；完成一个里程碑或判断上下文将满时，立即执行交接三步（更新 PLAN.md、写 HANDOFF 交接文档、登记）。本会话结束前必须完成交接三步。若计划已全部完成：在 .relay/PLAN.md 顶部加入 RELAY:EXIT 标记，并把 .relay/state.json 的 status 置为 done（或运行 relay.py complete）。}"
+ROUND_PROMPT="${RELAY_PROMPT:-先读 .relay/PLAN.md 与 .relay/journal/ 下最新交接文档，按项目接力协议继续推进当前里程碑；完成一个里程碑或判断上下文将满时，立即执行交接三步（更新 PLAN.md、写 HANDOFF 交接文档、登记）。本会话结束前必须完成交接三步。若计划已全部完成：在 .relay/PLAN.md 顶部另起一行写入退出标记（HTML 注释内写 RELAY:EXIT，形如 <!-- RELAY:EXIT -->），并把 .relay/state.json 的 status 置为 done（或运行 relay.py complete）。}"
 
 for i in $(seq 1 "$MAX_ROUNDS"); do
-  if grep -q 'RELAY:EXIT' "$PLAN" 2>/dev/null; then
-    echo "[chain] 检测到 RELAY:EXIT，计划完成，共 $((i-1)) 轮"; exit 0
+  if grep -q -- '<!-- RELAY:EXIT -->' "$PLAN" 2>/dev/null; then
+    echo "[chain] 检测到退出标记，计划完成，共 $((i-1)) 轮"; exit 0
   fi
   if state_done; then
     echo "[chain] state.json status=done，计划完成，共 $((i-1)) 轮"; exit 0

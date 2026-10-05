@@ -14,6 +14,7 @@
   2. 写 `.relay/journal/HANDOFF-NNN.md`（编号 = 上一会话 +1）。模板六节：一句话状态 / 已完成+证据 / 关键决策与死路 / 下一步精确动作 / 风险与阻塞 / 上下文指针。**写入前先用 git status/diff 或重跑关键命令验证，禁止凭记忆写结论**；
   3. 登记：`python3 RELAY_CLI handoff`。
 - **上下文将满**（出现压缩预警或剩余上下文不足以再完成一个里程碑）：立即执行收尾三步，然后提示用户新开会话说「接力」。
+- **计划全部完成**：把 `.relay/state.json` 的 status 置为 done（或运行 `python3 RELAY_CLI complete`）；若跑在无人值守链里，再在 PLAN.md 顶部另起一行写退出标记（HTML 注释内写 RELAY:EXIT）。
 - 用户说「接力」= 执行开场动作后用不超过三行汇报「上次到哪、本次做什么、第一个动作」，随即开工。
 
 （`RELAY_CLI` = session-relay 仓库中的 `core/relay.py` 路径；脚本子命令：init/status/handoff/skip/milestone/complete。）
