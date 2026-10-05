@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""session-relay —— 「计划 + 交接协议 + 多会话接力」的状态账本与钩子脚本。
+
+项目数据目录（位于被接力项目的根下）：
+  .relay/PLAN.md                计划层真相源：目标、里程碑、验收、当前焦点、决策与死路
+  .relay/state.json             机读会话账本（本脚本唯一写入的簿记文件）
+  .relay/journal/HANDOFF-NNN.md 每会话交接文档（由模型按协议撰写，本脚本只登记）
+
+子命令：
+  init [名称]        初始化 .relay/（幂等，已存在则只提示）
+  status             人读状态摘要
+  milestone M2       设置当前里程碑
+  handoff [路径]     登记本会话交接文档（缺省取 journal/ 最新一篇 HANDOFF）
+  skip               声明本会话与计划无关（Stop 钩子不再提醒）
+  next               打印接力简报（新会话的接力入口）
+  complete           将计划置为完成（无人值守链请同时在 PLAN.md 写入 <!-- RELAY:EXIT -->）
+  hook-session-start [钩子] SessionStart：登记会话并注入接力上下文（含 compact 重锚定）
+  hook-stop          [钩子] Stop：会话结束但交接未写时提醒/阻止
+
+钩子经 stdin 收事件 JSON；输出为严格 JSON（hookSpecificOutput.additionalContext 注入
+上下文；Stop 严格模式下用 decision/reason 请求续跑）。其余子命令输出人读文本。
+"""
+
+import glob
+import json
+import os
+import sys
+from datetime import datetime, timezone
+
+RELAY_DIRNAME = ".relay"
+
+PLAN_TEMPLATE = """# 项目计划：{name}
+
+<!-- 本文件是接力的「计划层」真相源：里程碑完成就勾选，决策与死路只追加不删改。
+     全部完成或终止时：在文件顶部加入 RELAY:EXIT 注释标记，无人值守链式会话据此停止。 -->
+
+## 目标与范围
+<一句话目标；明确不做什么（Out of scope）>
+
+## 里程碑
+- [ ] M1 <名称> —— 验收：<可检验的条件>
+- [ ] M2 <名称> —— 验收：<可检验的条件>
+- [ ] M3 <名称> —— 验收：<可检验的条件>
+
+## 当前焦点
+- 当前里程碑：M1
+- 下一步精确动作：<文件/命令/行号级别，新会话拿起来就能做>
+
+## 决策与死路（追加式）
+- {date} 初始化计划。
+
+## 接力索引
+- 会话账本：`.relay/state.json`
+- 交接文档：`.relay/journal/HANDOFF-*.md`（以最新为准）
+- 约定：`.relay/` 建议纳入版本库（团队接力）；个人项目可自行 gitignore。
+"""
+
+
+def now_iso():
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def project_root():
+    return (
+        os.environ.get("ZCODE_PROJECT_DIR")
+        or os.environ.get("CLAUDE_PROJECT_DIR")
+        or os.getcwd()
+    )
+
+
+def relay_dir():
+    return os.path.join(project_root(), RELAY_DIRNAME)
+
+
+def plugin_script_hint():
+    """钩子环境里有 ZCODE_PLUGIN_ROOT / CLAUDE_PLUGIN_ROOT，用它给出脚本绝对路径。"""
+    root = os.environ.get("ZCODE_PLUGIN_ROOT") or os.environ.get("CLAUDE_PLUGIN_ROOT")
+    if root:
+        return os.path.join(root, "scripts", "relay.py")
+    return None
+
+
+def cli_hint():
+    p = plugin_script_hint()
+    return f"python3 {p}" if p else "relay.py（见 session-relay 插件 scripts/）"
+
+
+def state_path():
+    return os.path.join(relay_dir(), "state.json")
+
+
+def load_state():
+    with open(state_path(), "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_state(state):
+    state["updated"] = now_iso()
+    with open(state_path(), "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def current_session_id(stdin=None):
+    if stdin and stdin.get("session_id"):
+        return stdin["session_id"]
+    return os.environ.get("CLAUDE_SESSION_ID") or os.environ.get("ZCODE_SESSION_ID")
+
+
+def find_session(state, sid):
+    for s in state.get("sessions", []):
+        if s.get("session_id") == sid:
+            return s
+    return None
+
+
+def register_session(state, sid):
+    """按 session_id 幂等登记会话；返回该会话条目。"""
+    if not sid:
+        active = [s for s in state["sessions"] if s.get("status") == "active"]
+        if active:
+            return active[-1]
+        sid = "adhoc"
+    s = find_session(state, sid)
+    if s:
+        return s
+    entry = {
+        "n": len(state["sessions"]) + 1,
+        "session_id": sid,
+        "started": now_iso(),
+        "ended": None,
+        "handoff": None,
+        "status": "active",
+    }
+    state["sessions"].append(entry)
+    return entry
+
+
+def last_done_session(state):
+    done = [s for s in state.get("sessions", []) if s.get("handoff")]
+    return done[-1] if done else None
+
+
+def latest_handoff_file():
+    files = sorted(glob.glob(os.path.join(relay_dir(), "journal", "HANDOFF-*.md")))
+    return files[-1] if files else None
+
+
+# ---------------------------------------------------------------- ---------- #
+# 子命令                                                                       #
+# --------------------------------------------------------------------------- #
+
+
+def cmd_init(argv):
+    d = relay_dir()
+    name = argv[0] if argv else os.path.basename(project_root())
+    if os.path.exists(state_path()):
+        print(f"已存在 {state_path()}，无需重复初始化。当前状态：")
+        return cmd_status([])
+    os.makedirs(os.path.join(d, "journal"), exist_ok=True)
+    plan = os.path.join(d, "PLAN.md")
+    if not os.path.exists(plan):
+        with open(plan, "w", encoding="utf-8") as f:
+            f.write(PLAN_TEMPLATE.format(name=name, date=now_iso()[:10]))
+    state = {
+        "version": 1,
+        "project": name,
+        "created": now_iso(),
+        "updated": now_iso(),
+        "status": "active",
+        "strict_stop": True,
+        "current_milestone": "M1",
+        "sessions": [],
+    }
+    save_state(state)
+    print(f"""接力已初始化：{d}
+  PLAN.md    —— 把模板里的目标、里程碑、验收标准填成真话，再开始干活
+  state.json —— 会话账本（strict_stop:true 表示会话结束未交接时会被 Stop 钩子拦下提醒）
+
+接下来按 session-relay 技能的协议工作；会话收尾务必执行「交接三步」。
+关闭强提醒：把 state.json 的 strict_stop 改为 false，或 {cli_hint()} skip。""")
+
+
+def cmd_status(argv):
+    state = load_state()
+    lines = [
+        f"项目：{state.get('project')}  状态：{state.get('status')}  当前里程碑：{state.get('current_milestone')}",
+        f"严格交接（strict_stop）：{state.get('strict_stop')}",
+        "会话账本：",
+    ]
+    for s in state.get("sessions", []):
+        h = s.get("handoff") or "-"
+        lines.append(
+            f"  #{s['n']}  {s['session_id'][:28]:<28} {s['status']:<8} 交接:{h}"
+        )
+    last = last_done_session(state)
+    if last:
+        lines.append(f"最新交接：{last['handoff']}（会话 {last['session_id']}）")
+    print("\n".join(lines))
+
+
+def cmd_milestone(argv):
+    if not argv:
+        sys.exit("用法：milestone M2")
+    state = load_state()
+    state["current_milestone"] = argv[0]
+    save_state(state)
+    print(f"当前里程碑 → {argv[0]}")
+
+
+def cmd_handoff(argv):
+    state = load_state()
+    path = argv[0] if argv else latest_handoff_file()
+    resolved = path
+    if resolved and not os.path.isabs(resolved):
+        resolved = os.path.join(project_root(), resolved)
+    if not resolved or not os.path.exists(resolved):
+        sys.exit(f"交接文档不存在：{path or '(journal/ 下没有 HANDOFF-*.md)'}\n先用编辑工具写好交接文档，再来登记。")
+    rel = os.path.relpath(resolved, project_root())
+    s = register_session(state, current_session_id())
+    s["handoff"] = rel
+    s["ended"] = now_iso()
+    s["status"] = "done"
+    save_state(state)
+    print(f"""交接已登记：会话 #{s['n']}（{s['session_id']}）→ {rel}
+
+收尾前确认 PLAN.md 的「当前焦点/下一步精确动作」已是最新——那是新会话的第一入口。
+新会话里说「接力」或运行 /relay next 即可续作。""")
+
+
+def cmd_skip(argv):
+    state = load_state()
+    s = register_session(state, current_session_id())
+    s["status"] = "skipped"
+    save_state(state)
+    print(f"会话 #{s['n']} 已标记为 skipped，Stop 钩子不再提醒交接。")
+
+
+def cmd_complete(argv):
+    state = load_state()
+    state["status"] = "done"
+    save_state(state)
+    for s in state["sessions"]:
+        if s.get("status") == "active":
+            s["status"] = "done"
+            s["ended"] = s.get("ended") or now_iso()
+    save_state(state)
+    print("""计划已置为 done。
+若使用无人值守链式会话（relay-chain.sh），请同时在 .relay/PLAN.md 顶部写入：<!-- RELAY:EXIT -->""")
+
+
+def relay_briefing(state, reason):
+    """生成注入给模型的接力上下文（SessionStart / next 共用）。"""
+    last = last_done_session(state)
+    script = cli_hint()
+    if reason == "compact":
+        return (
+            "【会话接力】本会话刚经历上下文压缩。"
+            "若正在推进 .relay 计划：核对最后一篇 HANDOFF 之后的进展（文件改动、关键决策）是否已落盘；"
+            "未落盘的立即补写/更新 .relay/journal/ 最新交接文档并重新登记，"
+            f"然后继续 PLAN.md「当前焦点」的下一步。簿记命令：{script} handoff"
+        )
+    head = (
+        f"【会话接力】项目「{state.get('project')}」处于接力协议中"
+        f"（当前里程碑 {state.get('current_milestone')}）。"
+    )
+    if last:
+        sid = last.get("session_id") or ""
+        tail = (
+            f"\n上一会话交接：{last['handoff']}（session_id: {sid}）。"
+            "\n开始工作前：1) 读该交接文档；"
+            f'2) 可调用 ReadSessionContext(strategy="handoff", sessionId="{sid}") 拉取上一会话上下文；'
+            "\n3) 从交接文档的「下一步精确动作」直接继续，不要重新调查已定事项。"
+        )
+    else:
+        tail = "\n计划刚初始化：读 .relay/PLAN.md，把目标与里程碑填实后从当前焦点开始。"
+    escape = (
+        f"\n若本会话与该计划无关：运行 {script} skip，Stop 钩子即不再提醒。"
+    )
+    return head + tail + escape
+
+
+def cmd_next(argv):
+    state = load_state()
+    if state.get("status") != "active":
+        print("计划已结束（status=done），无需接力。")
+        return
+    register_session(state, current_session_id())
+    save_state(state)
+    print(relay_briefing(state, "next"))
+    print("\n（本简报同时由 SessionStart 钩子在每次新会话自动注入。）")
+
+
+# --------------------------------------------------------------------------- #
+# 钩子                                                                         #
+# --------------------------------------------------------------------------- #
+
+
+def out_json(obj):
+    json.dump(obj, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+
+
+def read_stdin_json():
+    try:
+        data = sys.stdin.read()
+        return json.loads(data) if data.strip() else {}
+    except Exception:
+        return {}
+
+
+def hook_session_start():
+    stdin = read_stdin_json()
+    if not os.path.exists(state_path()):
+        out_json({})
+        return
+    try:
+        state = load_state()
+    except Exception:
+        out_json({})
+        return
+    sid = current_session_id(stdin)
+    entry = register_session(state, sid)
+    save_state(state)
+    reason = stdin.get("reason") or "startup"
+    if state.get("status") != "active":
+        out_json({})
+        return
+    ctx = relay_briefing(state, reason)
+    out_json(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": ctx + (
+                    f"\n（已登记为会话 #{entry['n']}。）" if entry else ""
+                ),
+            }
+        }
+    )
+
+
+def hook_stop():
+    stdin = read_stdin_json()
+    if not os.path.exists(state_path()):
+        return
+    try:
+        state = load_state()
+    except Exception:
+        return
+    if state.get("status") != "active":
+        return
+    if not state.get("strict_stop", True):
+        return
+    s = find_session(state, current_session_id(stdin) or "")
+    if s is None or s.get("status") != "active" or s.get("handoff"):
+        return
+    script = cli_hint()
+    reason = (
+        "【会话接力】本会话属于接力计划，但交接文档尚未登记。请先完成「交接三步」再结束：\n"
+        "1) 更新 .relay/PLAN.md：勾选里程碑、刷新「当前焦点/下一步精确动作」、追加决策与死路；\n"
+        "2) 写 .relay/journal/HANDOFF-0"
+        + str(s.get("n", 0)).zfill(2)
+        + ".md（模板见 session-relay 技能；写入前先用 git status/diff 或重跑关键命令验证，禁止凭记忆写结论）；\n"
+        f"3) 登记：{script} handoff\n"
+        "完成三步后正常结束即可。若本会话与计划无关：运行 " + script + " skip。"
+    )
+    out_json({"decision": "block", "reason": reason})
+
+
+# --------------------------------------------------------------------------- #
+
+def main():
+    argv = sys.argv[1:]
+    if not argv:
+        print(__doc__)
+        return
+    cmd, rest = argv[0], argv[1:]
+    table = {
+        "init": cmd_init,
+        "status": cmd_status,
+        "milestone": cmd_milestone,
+        "handoff": cmd_handoff,
+        "skip": cmd_skip,
+        "next": cmd_next,
+        "complete": cmd_complete,
+    }
+    if cmd == "hook-session-start":
+        hook_session_start()
+    elif cmd == "hook-stop":
+        hook_stop()
+    elif cmd in table:
+        if not os.path.exists(state_path()) and cmd != "init":
+            sys.exit(f"未找到 {state_path()}：先在项目根运行 init 初始化接力。")
+        table[cmd](rest)
+    else:
+        sys.exit(f"未知子命令：{cmd}（见 --help）")
+
+
+if __name__ == "__main__":
+    main()

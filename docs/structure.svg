@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="400" viewBox="0 0 680 400" font-family="'Noto Sans CJK SC',sans-serif">
+  <style>
+    .box { fill: #f5f7fa; stroke: #5b6b7d; stroke-width: 1.2; rx: 8; }
+    .core { fill: #eef4ff; stroke: #3b6ea5; stroke-width: 1.5; }
+    .data { fill: #f0f9f0; stroke: #4a8f4a; stroke-width: 1.5; }
+    text { fill: #2b3a4a; }
+    .h1 { font-size: 15px; font-weight: bold; }
+    .h2 { font-size: 13px; font-weight: bold; }
+    .s  { font-size: 11.5px; fill: #57657a; }
+  </style>
+
+  <text x="340" y="26" text-anchor="middle" class="h1">宿主（Hosts）</text>
+  <rect x="20"  y="38" width="150" height="34" rx="8" class="box"/><text x="95"  y="60" text-anchor="middle" class="h2">ZCode</text>
+  <rect x="190" y="38" width="150" height="34" rx="8" class="box"/><text x="265" y="60" text-anchor="middle" class="h2">Claude Code</text>
+  <rect x="360" y="38" width="150" height="34" rx="8" class="box"/><text x="435" y="60" text-anchor="middle" class="h2">pi / omp</text>
+  <rect x="530" y="38" width="130" height="34" rx="8" class="box"/><text x="595" y="60" text-anchor="middle" class="h2">BitFun …</text>
+
+  <line x1="95"  y1="72" x2="240" y2="106" stroke="#8a99ab"/>
+  <line x1="265" y1="72" x2="300" y2="106" stroke="#8a99ab"/>
+  <line x1="435" y1="72" x2="400" y2="106" stroke="#8a99ab"/>
+  <line x1="595" y1="72" x2="460" y2="106" stroke="#8a99ab"/>
+
+  <text x="340" y="100" text-anchor="middle" class="h1">适配器（adapters/）</text>
+  <rect x="30"  y="110" width="200" height="52" rx="8" class="box"/>
+  <text x="130" y="131" text-anchor="middle" class="h2">zcode-plugin</text>
+  <text x="130" y="150" text-anchor="middle" class="s">钩子注入 · /relay · 已验证</text>
+  <rect x="245" y="110" width="190" height="52" rx="8" class="box"/>
+  <text x="340" y="131" text-anchor="middle" class="h2">claude-code-plugin</text>
+  <text x="340" y="150" text-anchor="middle" class="s">同形钩子 · 未实测</text>
+  <rect x="450" y="110" width="200" height="52" rx="8" class="box"/>
+  <text x="550" y="131" text-anchor="middle" class="h2">universal</text>
+  <text x="550" y="150" text-anchor="middle" class="s">AGENTS.md 片段 · 自律模式</text>
+
+  <line x1="130" y1="162" x2="250" y2="196" stroke="#8a99ab"/>
+  <line x1="340" y1="162" x2="340" y2="196" stroke="#8a99ab"/>
+  <line x1="550" y1="162" x2="430" y2="196" stroke="#8a99ab"/>
+
+  <rect x="90" y="200" width="500" height="66" rx="8" class="core"/>
+  <text x="340" y="224" text-anchor="middle" class="h1">core/（宿主无关规范源）</text>
+  <text x="340" y="246" text-anchor="middle" class="s">PROTOCOL.md 协议 · relay.py 账本+钩子 · relay-chain.sh 无头链</text>
+
+  <line x1="340" y1="266" x2="340" y2="296" stroke="#4a8f4a" stroke-width="1.5"/>
+
+  <rect x="90" y="300" width="500" height="76" rx="8" class="data"/>
+  <text x="340" y="324" text-anchor="middle" class="h1">被接力项目/.relay/（数据契约）</text>
+  <text x="340" y="348" text-anchor="middle" class="s">PLAN.md 计划真相源 · state.json 会话账本 · journal/HANDOFF-NNN.md 链式交接</text>
+</svg>
