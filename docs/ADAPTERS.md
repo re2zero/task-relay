@@ -6,7 +6,8 @@
 |---|---|---|
 | 1. 开场注入 | 宿主的会话开始事件 → 输出接力简报（读 `.relay/state.json` 生成） | 模型按节拍自查 |
 | 2. 收尾拦截 | 会话结束事件 → 未交接则提醒/拦回 | 靠自律 |
-| 3. 接力命令 | 斜杠命令/自定义指令 `/relay <init|next|status|handoff|skip|...>` | 用户直接说「接力」 |
+| 3. 接力命令 | 斜杠命令/自定义指令 `/relay <init|next|status|handoff|skip|auto|...>` | 用户直接说「接力」 |
+| 3.5 自动排程 | 交接后自动开新会话（ZCode：宿主调度器 CronCreate 一次性延时任务，防重位在 state.json） | `relay-chain.sh` 无头链 / 手动 |
 | 4. 无头链 | 确认宿主无头调用方式 → 填 `RELAY_AGENT_CMD` 模板或新增预设 | 手动逐会话 |
 
 ## 目录约定
@@ -28,6 +29,7 @@ adapters/<host>-plugin/
 - 钩子仅 7 事件：`SessionStart`（matcher: startup/resume/clear/**compact**）、`UserPromptSubmit`、`PreToolUse`、`PermissionRequest`、`PostToolUse`、`PostToolUseFailure`、`Stop`。无 PreCompact——压缩后重锚定靠 SessionStart(compact)。
 - 钩子 stdin 有 `session_id`；输出严格 JSON：`{"hookSpecificOutput":{"hookEventName":...,"additionalContext":...}}`；Stop 严格模式用 `{"decision":"block","reason":...}` 请求续跑（上限 3 次）。
 - 无头 CLI：`node /opt/ZCode/resources/glm/zcode.cjs -p <prompt> --cwd <dir>`；会话落 `~/.zcode/cli/db/db.sqlite` 的 `session` 表（task_type=interactive，桌面端界面可见可恢复）。
+- 自动排程：宿主原生调度器（CronCreate 一次性延时任务）——交接登记后由模型自动排下一轮接力会话，ZCode 专属增强；deep-link 无「带提示词开新会话」路由（仅 oauth/callback 与 workspace/open），钩子脚本无法直接拉起新会话。
 - 清单：`.zcode-plugin/plugin.json`；本地市场：根级 `marketplace.json`。
 
 ### Claude Code（未实测）

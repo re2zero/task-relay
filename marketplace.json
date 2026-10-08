@@ -4,7 +4,7 @@
     {
       "name": "session-relay",
       "source": "./adapters/zcode-plugin",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Plan + handoff protocol + multi-session relay for long projects",
       "displayName": "Session Relay",
       "displayName_i18n": { "zh-CN": "会话接力" },

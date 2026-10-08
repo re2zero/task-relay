@@ -25,7 +25,7 @@
 
 1. 插件市场 → 添加 → 添加插件市场，粘贴本仓库根目录（含 `marketplace.json`）。
 2. 个人 → dev-zero-relay → 会话接力 → 安装。
-3. 项目里发 `/relay init` 开始；上下文将满按提示交接；新会话说「接力」或 `/relay next` 续作。
+3. 项目里发 `/relay init` 开始；上下文将满时交接后**自动排程新会话接力**（默认开，链到计划完成，无需人工触发）；`/relay auto off` 可关，`/relay next` 是手动备用通道。
 
 ### BitFun（OpenBitFun）
 

@@ -14,6 +14,7 @@
   handoff [路径]     登记本会话交接文档（缺省取 journal/ 最新一篇 HANDOFF）
   skip               声明本会话与计划无关（Stop 钩子不再提醒）
   next               打印接力简报（新会话的接力入口）
+  auto [on|off|delay N]  查看/设置自动接力（交接后自动排程新会话）
   complete           将计划置为完成（无人值守链请同时在 PLAN.md 写入 <!-- RELAY:EXIT -->）
   hook-session-start [钩子] SessionStart：登记会话并注入接力上下文（含 compact 重锚定）
   hook-stop          [钩子] Stop：会话结束但交接未写时提醒/阻止
@@ -176,6 +177,9 @@ def cmd_init(argv):
         "updated": now_iso(),
         "status": "active",
         "strict_stop": True,
+        "auto_relay": True,
+        "auto_relay_delay": 2,
+        "pending_auto_relay": False,
         "current_milestone": "M1",
         "sessions": [],
     }
@@ -215,6 +219,36 @@ def cmd_milestone(argv):
     print(f"当前里程碑 → {argv[0]}")
 
 
+def auto_relay_prompt(state, last_sid):
+    """自动排程任务里跑的接力提示词（CronCreate prompt 全文）。"""
+    parts = [
+        "自动接力（session-relay）：本项目 .relay/ 计划进行中。",
+        "1) 读 .relay/state.json 与 .relay/journal/ 最新 HANDOFF-*.md；若上一会话交接未登记，先按 session-relay 技能补交接三步；",
+    ]
+    if last_sid:
+        parts.append(
+            f'2) 调 ReadSessionContext(strategy="handoff", sessionId="{last_sid}") 拉取上一会话上下文；'
+        )
+    parts += [
+        "3) 用不超过三行向用户汇报接力点（上次到哪/本次做什么/第一个动作），随即继续推进当前里程碑；",
+        "4) 完成里程碑或上下文将满时按协议交接；若 state.json 的 auto_relay 开启且计划未完，交接登记后再次排程下一轮自动接力；",
+        "5) 计划完成：把 state.json 的 status 置为 done，不再排程。",
+    ]
+    return " ".join(parts)
+
+
+def auto_relay_notice(state):
+    last = last_done_session(state)
+    delay = state.get("auto_relay_delay", 2)
+    return (
+        "\n【自动接力】auto_relay 已开启且计划未完成——现在就调用 CronCreate 排一次性延时任务，不要等用户指示：\n"
+        f"  delayMinutes: {delay}，recurring: false，maxRuns: 1\n"
+        "  title: 会话接力·自动续作\n"
+        f"  prompt: {auto_relay_prompt(state, last.get('session_id') if last else None)}\n"
+        f"排程成功后告知用户：约 {delay} 分钟后自动开新会话接力，本会话可以关闭；若排程失败或宿主不支持调度器，退回请用户开新会话说「接力」。"
+    )
+
+
 def cmd_handoff(argv):
     state = load_state()
     path = argv[0] if argv else latest_handoff_file()
@@ -228,11 +262,17 @@ def cmd_handoff(argv):
     s["handoff"] = rel
     s["ended"] = now_iso()
     s["status"] = "done"
+    auto = state.get("status") == "active" and state.get("auto_relay", True)
+    if auto:
+        state["pending_auto_relay"] = True
     save_state(state)
-    print(f"""交接已登记：会话 #{s['n']}（{s['session_id']}）→ {rel}
-
-收尾前确认 PLAN.md 的「当前焦点/下一步精确动作」已是最新——那是新会话的第一入口。
-新会话里说「接力」或运行 /relay next 即可续作。""")
+    tail = (
+        "收尾前确认 PLAN.md 的「当前焦点/下一步精确动作」已是最新——那是新会话的第一入口。\n"
+        "新会话里说「接力」或运行 /relay next 即可续作。"
+    )
+    if auto:
+        tail += auto_relay_notice(state)
+    print(f"交接已登记：会话 #{s['n']}（{s['session_id']}）→ {rel}\n\n{tail}")
 
 
 def cmd_skip(argv):
@@ -243,9 +283,32 @@ def cmd_skip(argv):
     print(f"会话 #{s['n']} 已标记为 skipped，Stop 钩子不再提醒交接。")
 
 
+def cmd_auto(argv):
+    state = load_state()
+    sub = argv[0] if argv else "show"
+    if sub == "on":
+        state["auto_relay"] = True
+    elif sub == "off":
+        state["auto_relay"] = False
+    elif sub == "delay":
+        if len(argv) < 2 or not argv[1].isdigit() or int(argv[1]) < 1:
+            sys.exit("用法：auto delay <分钟数≥1>（给用户关闭旧会话留出时间）")
+        state["auto_relay_delay"] = int(argv[1])
+    elif sub != "show":
+        sys.exit("用法：auto [on|off|delay N]")
+    save_state(state)
+    mode = "开启" if state.get("auto_relay") else "关闭"
+    print(
+        f"自动接力：{mode}（延迟 {state.get('auto_relay_delay', 2)} 分钟）。\n"
+        "开启时每次交接登记后，模型会自动用宿主调度器（CronCreate 一次性延时任务）开新会话续作，直到计划完成。\n"
+        "要求：桌面端保持运行；自动化任务默认全自动权限模式——若环境权限策略要求逐工具确认，接力会停在授权上。"
+    )
+
+
 def cmd_complete(argv):
     state = load_state()
     state["status"] = "done"
+    state["pending_auto_relay"] = False
     save_state(state)
     for s in state["sessions"]:
         if s.get("status") == "active":
@@ -256,7 +319,7 @@ def cmd_complete(argv):
 若使用无人值守链式会话（relay-chain.sh），请同时在 .relay/PLAN.md 顶部写入：<!-- RELAY:EXIT -->""")
 
 
-def relay_briefing(state, reason):
+def relay_briefing(state, reason, auto_wake=False):
     """生成注入给模型的接力上下文（SessionStart / next 共用）。"""
     last = last_done_session(state)
     script = cli_hint()
@@ -267,8 +330,10 @@ def relay_briefing(state, reason):
             "未落盘的立即补写/更新 .relay/journal/ 最新交接文档并重新登记，"
             f"然后继续 PLAN.md「当前焦点」的下一步。簿记命令：{script} handoff"
         )
+    wake = "本会话由自动接力排程唤起。\n" if auto_wake else ""
     head = (
-        f"【会话接力】项目「{state.get('project')}」处于接力协议中"
+        wake
+        + f"【会话接力】项目「{state.get('project')}」处于接力协议中"
         f"（当前里程碑 {state.get('current_milestone')}）。"
     )
     if last:
@@ -327,13 +392,19 @@ def hook_session_start():
         out_json({})
         return
     sid = current_session_id(stdin)
+    n_before = len(state.get("sessions", []))
     entry = register_session(state, sid)
-    save_state(state)
+    created = len(state["sessions"]) > n_before
+    auto_wake = bool(state.get("pending_auto_relay"))
+    if created:
+        state["pending_auto_relay"] = False
     reason = stdin.get("reason") or stdin.get("source") or "startup"
     if state.get("status") != "active":
+        save_state(state)
         out_json({})
         return
-    ctx = relay_briefing(state, reason)
+    ctx = relay_briefing(state, reason, auto_wake)
+    save_state(state)
     out_json(
         {
             "hookSpecificOutput": {
@@ -392,6 +463,7 @@ def main():
         "handoff": cmd_handoff,
         "skip": cmd_skip,
         "next": cmd_next,
+        "auto": cmd_auto,
         "complete": cmd_complete,
     }
     if cmd == "hook-session-start":

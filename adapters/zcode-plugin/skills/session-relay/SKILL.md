@@ -1,6 +1,6 @@
 ---
 name: session-relay
-description: 多会话接力协议：为跨多个会话的长任务提供计划层（.relay/PLAN.md）、交接协议（journal/HANDOFF-NNN.md）与接力自动化（SessionStart/Stop 钩子注入、/relay 命令、无头链式会话）。当用户提到「接力、交接、handoff、relay、多会话、新会话继续、上下文快满、被压缩、继续上次的工作」，或任务含多个里程碑预计超出单会话上下文，或项目里存在 .relay/ 目录时使用。
+description: 多会话接力协议：为跨多个会话的长任务提供计划层（.relay/PLAN.md）、交接协议（journal/HANDOFF-NNN.md）与接力自动化（SessionStart/Stop 钩子注入、自动排程新会话接力、/relay 命令、无头链式会话）。当用户提到「接力、交接、handoff、relay、多会话、新会话继续、自动接力、上下文快满、被压缩、继续上次的工作」，或任务含多个里程碑预计超出单会话上下文，或项目里存在 .relay/ 目录时使用。
 ---
 
 # 会话接力（Session Relay）
@@ -29,9 +29,19 @@ description: 多会话接力协议：为跨多个会话的长任务提供计划�
 
 ## 上下文阈值规则（何时主动切会话）
 
-- 出现压缩预警、或判断剩余上下文不足以再完成一个完整里程碑时：**立即执行交接三步**，然后明确告知用户「上下文将满，已写好交接；请新开会话说『接力』或运行 /relay next」。
+- 出现压缩预警、或判断剩余上下文不足以再完成一个完整里程碑时：**立即执行交接三步**；auto_relay 开启（默认）时按下一节「自动接力编排」排下一轮，关闭时才请用户开新会话说「接力」或 /relay next。
 - 若仍被自动压缩：SessionStart 会以 `compact` 原因再次注入，提醒核对压缩前的进展是否已落盘——照做，把漏掉的补进 HANDOFF。
 - 无人值守场景用 `scripts/relay-chain.sh` 链式开新会话（见插件 README）。
+
+## 自动接力编排（交接登记后立即执行）
+
+`handoff` 登记的输出**含「【自动接力】」时**（auto_relay 默认开启、计划未完成），立即调用宿主调度器排一次性延时任务，不要等用户指示：
+
+- **CronCreate**：`delayMinutes` 用输出提示值（默认 2）、`recurring: false`、`maxRuns: 1`、title「会话接力·自动续作」、prompt 一字不差用输出里给出的全文（内含上一会话 sessionId，供新会话调 ReadSessionContext 接上上下文）。
+- 排程成功后告知用户：约 N 分钟后自动开新会话接力，本会话可以关闭。
+- **防重**：仅当 handoff 输出含【自动接力】才排——防重位由脚本维护（handoff 置位、新会话开场自动清除），不要凭记忆重复排程。
+- 排程失败或宿主不支持调度器：退回手动路径——请用户开新会话说「接力」。
+- 计划完成（status=done）后不再排程；用户可用 `/relay auto off` 关闭、`/relay auto delay N` 调整间隔。
 
 ## HANDOFF 模板
 

@@ -12,11 +12,15 @@
 ```bash
 /relay init          # 初始化 .relay/：填实目标与里程碑
 # ……正常工作，里程碑完成随手更新 PLAN.md……
-/relay next          # 新会话里一键接力（或开场直接说「接力」）
+# 上下文将满：交接后自动排程新会话接力（无需人工触发），本会话可关
+# 新会话开场自动注入简报并续作，直到计划完成
+/relay next          # 手动接力求备：新会话里一键续作（或开场直接说「接力」）
+/relay auto off      # 关闭自动排程（或 auto delay N 调整间隔，默认 2 分钟）
 ```
 
 ## 本适配器的机制
 
+- **自动接力（默认开）**：交接登记后，模型自动用宿主调度器（CronCreate 一次性延时任务，默认 2 分钟）开新会话续作，链到计划完成；防重位由脚本维护（handoff 置位、新会话开场清除）。要求桌面端在线、自动化任务走全自动权限模式；`/relay auto off` 关闭。
 - **SessionStart 钩子**：每次新会话（含 resume、自动压缩后的 `compact`）注入接力简报；无 `.relay/` 的项目零打扰。
 - **Stop 钩子**：接力计划进行中的会话若未交接就结束，strict_stop（默认开）拦回执行交接三步；`state.json` 里 `strict_stop: false` 关闭，单次免打扰用 `relay.py skip`。
 - **无头链**：`scripts/relay-chain.sh`（同步自 `core/`）调 `zcode.cjs -p` 循环开全新会话；无头会话与桌面端写同一 `session` 账本，界面可见、可恢复（已实测）。
