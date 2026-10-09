@@ -417,6 +417,26 @@ def hook_session_start():
     )
 
 
+def plan_focus_hint():
+    """从 PLAN.md 抽取当前焦点两行，给 Stop 提示用；抽取不到就空串。"""
+    plan = os.path.join(relay_dir(), "PLAN.md")
+    try:
+        with open(plan, encoding="utf-8") as f:
+            lines = [line.strip() for line in f]
+    except OSError:
+        return ""
+    picks = [
+        (line[2:] if line.startswith("- ") else line)
+        for line in lines
+        if line.startswith("- 当前里程碑") or line.startswith("- 下一步精确动作")
+    ]
+    return ("（" + "；".join(picks) + "）") if picks else ""
+
+
+def stop_context(msg):
+    out_json({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": msg}})
+
+
 def hook_stop():
     stdin = read_stdin_json()
     if not os.path.exists(state_path()):
@@ -427,22 +447,38 @@ def hook_stop():
         return
     if state.get("status") != "active":
         return
-    if not state.get("strict_stop", True):
-        return
+    strict = state.get("strict_stop", True)
     s = find_session(state, current_session_id(stdin) or "")
+
+    # 断链防护：交接已登记，但自动排程还没做——补上再走
+    if s is not None and s.get("handoff") and state.get("pending_auto_relay"):
+        msg = (
+            "【会话接力】交接已登记，但自动接力尚未排程。请立即按 handoff 输出的【自动接力】指引调用 CronCreate"
+            f"（delayMinutes={state.get('auto_relay_delay', 2)}，recurring: false，maxRuns: 1，"
+            "prompt 用该指引给出的全文），排程成功后即可结束本会话。"
+        )
+        if strict:
+            out_json({"decision": "block", "reason": msg})
+        else:
+            stop_context(msg)
+        return
+
+    # 会话进行中却没交接就停：不是每次都要切会话——先问"还有没有下一步"
     if s is None or s.get("status") != "active" or s.get("handoff"):
         return
     script = cli_hint()
-    reason = (
-        "【会话接力】本会话属于接力计划，但交接文档尚未登记。请先完成「交接三步」再结束：\n"
-        "1) 更新 .relay/PLAN.md：勾选里程碑、刷新「当前焦点/下一步精确动作」、追加决策与死路；\n"
-        "2) 写 .relay/journal/HANDOFF-0"
-        + str(s.get("n", 0)).zfill(2)
-        + ".md（模板见 session-relay 技能；写入前先用 git status/diff 或重跑关键命令验证，禁止凭记忆写结论）；\n"
-        f"3) 登记：{script} handoff\n"
-        "完成三步后正常结束即可。若本会话与计划无关：运行 " + script + " skip。"
+    msg = (
+        "【会话接力】计划未完成" + plan_focus_hint() + "，本会话尚未交接。请二选一：\n"
+        "a) 上下文仍充裕 → 直接继续推进上面的「下一步精确动作」，不要停下等待指示；\n"
+        "b) 上下文将满、或本轮工作需要收束 → 执行交接三步（更新 PLAN.md → 写 .relay/journal/HANDOFF-0"
+        + str(s.get("n", 0) + 1).zfill(2)
+        + ".md → " + script + " handoff），登记后按【自动接力】指引排程，即可结束。\n"
+        "若本会话与计划无关：运行 " + script + " skip。"
     )
-    out_json({"decision": "block", "reason": reason})
+    if strict:
+        out_json({"decision": "block", "reason": msg})
+    else:
+        stop_context(msg)
 
 
 # --------------------------------------------------------------------------- #
