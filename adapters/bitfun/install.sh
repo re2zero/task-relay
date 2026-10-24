@@ -12,18 +12,21 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 RELAY_CLI="$REPO/core/relay.py"
+RELAY_PROFILE="$REPO/adapters/bitfun/profile_bitfun.py"
 [ -f "$RELAY_CLI" ] || { echo "找不到 $RELAY_CLI：请在本仓库内运行"; exit 1; }
+[ -f "$RELAY_PROFILE" ] || { echo "找不到 $RELAY_PROFILE：请在本仓库内运行"; exit 1; }
 
 CFG_DIR="${OPENBITFUN_CONFIG_DIR:-$HOME/.config/openbitfun/config}"
 HOOKS_FILE="$CFG_DIR/hooks.json"
 MODE="${1:-install}"
 
-export HOOKS_FILE RELAY_CLI MODE
-HOOKS_FILE="$HOOKS_FILE" MODE="$MODE" RELAY_CLI="$RELAY_CLI" python3 - <<'PY'
+export HOOKS_FILE RELAY_CLI RELAY_PROFILE MODE
+HOOKS_FILE="$HOOKS_FILE" MODE="$MODE" RELAY_CLI="$RELAY_CLI" RELAY_PROFILE="$RELAY_PROFILE" python3 - <<'PY'
 import json, os, shutil, sys, time
 
 hooks_file = os.environ["HOOKS_FILE"]
 relay_cli = os.environ["RELAY_CLI"]
+relay_profile = os.environ["RELAY_PROFILE"]
 mode = os.environ.get("MODE", "install")
 MARK = "relay.py"
 
@@ -61,7 +64,8 @@ for ev, hook in (
     ("UserPromptSubmit", "user-prompt"),
     ("Stop", "stop"),
 ):
-    cmd = f"RELAY_CLI='{relay_cli}' python3 '{relay_cli}' hook {hook}"
+    cmd = (f"RELAY_CLI='{relay_cli}' python3 '{relay_cli}' "
+           f"--profile-file '{relay_profile}' hook {hook}")
     hooks.setdefault(ev, []).append(
         {"hooks": [{"type": "command", "command": cmd, "timeout": 10}]}
     )
@@ -69,7 +73,7 @@ for ev, hook in (
 with open(hooks_file, "w", encoding="utf-8") as f:
     json.dump(data, f, ensure_ascii=False, indent=2)
     f.write("\n")
-print(f"已写入 {hooks_file}（SessionStart + UserPromptSubmit + Stop），原文件已备份。")
+print(f"已写入 {hooks_file}（SessionStart + UserPromptSubmit + Stop，--profile bitfun），原文件已备份。")
 PY
 
 [ "$MODE" = "--uninstall" ] && exit 0

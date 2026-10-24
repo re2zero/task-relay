@@ -1,10 +1,23 @@
 {
   "name": "session-relay",
-  "version": "0.5.0",
-  "description": "Multi-session relay for long projects: a plan layer (.relay/PLAN.md), a handoff protocol (journal/HANDOFF-NNN.md), and relay automation (SessionStart/Stop hooks, /relay command, headless chain script). Multi-session relay for long projects: plan + handoff protocol + automatic relay.",
-  "author": { "name": "zero" },
+  "version": "0.6.0",
+  "description": "Agent auto task manager: task planning (plan.json ledger with verifiable acceptance) -> auto-completion (claim/verify closed loop, unattended run with fuses) -> session relay (PLAN.md + HANDOFF chain, SessionStart/Stop hook injection, auto-scheduled next session, /relay command). Capability-profiled adapters.",
+  "author": {
+    "name": "zero"
+  },
   "license": "MIT",
-  "keywords": ["relay", "handoff", "multi-session", "接力", "交接", "plan"],
+  "keywords": [
+    "relay",
+    "handoff",
+    "multi-session",
+    "task-manager",
+    "auto-complete",
+    "接力",
+    "交接",
+    "任务管理",
+    "自动完成",
+    "plan"
+  ],
   "skills": "./skills",
   "commands": "./commands",
   "hooks": "./hooks/hooks.json"

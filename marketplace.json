@@ -4,15 +4,19 @@
     {
       "name": "session-relay",
       "source": "./adapters/zcode-plugin",
-      "version": "0.5.0",
-      "description": "Plan + handoff protocol + multi-session relay for long projects",
+      "version": "0.6.0",
+      "description": "Agent auto task manager: plan -> auto-execute -> session relay. Capability-profiled adapters (port/adapter architecture), task ledger (plan.json), closed-loop runner with verify and fuses.",
       "displayName": "Session Relay",
-      "displayName_i18n": { "zh-CN": "会话接力" },
+      "displayName_i18n": {
+        "zh-CN": "会话接力"
+      },
       "description_i18n": {
-        "zh-CN": "为跨多个会话的长任务提供三件套：计划层（.relay/PLAN.md 里程碑与验收）、交接协议（journal/HANDOFF-NNN.md 链式交接文档）、接力自动化（SessionStart/Stop 钩子自动注入与提醒、/relay 命令一键接力、无头链式会话脚本）。多宿主项目 core 层的 ZCode 适配。"
+        "zh-CN": "把目标变成可验收任务并自动完成的 agent 任务管理插件：任务规划（plan.json 任务账本+验收命令）、自动完成（task/verify 认领验收闭环、无人值守 run 熔断）、会话接力（PLAN.md+HANDOFF 链式交接、钩子注入、自动排程新会话、/relay 命令）。分层适配多宿主。"
       },
       "category": "developer-tools",
-      "author": { "name": "re2zero" }
+      "author": {
+        "name": "re2zero"
+      }
     }
   ]
 }

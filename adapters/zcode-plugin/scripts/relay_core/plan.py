@@ -1,0 +1,390 @@
+# -*- coding: utf-8 -*-
+"""plan —— 计划层：PLAN.md（人读视图 + 散文真相）与 plan.json（任务真相）。
+
+PLAN.md 的散文段（目标/决策死路）人与模型自由维护；「里程碑/阶段拆解」两段
+在任务账本存在时由 render_plan_md 渲染生成；plan.json 是任务的机器真相
+（状态、依赖、验收、认领租约）。无 plan.json 的旧项目全部走 0.x 刮取路径，
+行为不变（黄金样本锁定）。
+"""
+
+import json
+import os
+import re
+import subprocess
+from datetime import datetime, timezone
+
+from . import findings as fd
+from . import state as st
+
+PLAN_TEMPLATE = """# 项目计划：{name}
+
+<!-- 本文件是接力的「计划层」真相源：里程碑完成就勾选，决策与死路只追加不删改。
+     全部完成或终止时：在文件顶部另起一行写入「退出标记」——HTML 注释内写 RELAY:EXIT
+     （格式见仓库 README / /relay complete 的指引），无人值守链式会话据此停止。 -->
+
+## 目标与范围
+<一句话目标；明确不做什么（Out of scope）>
+
+## 里程碑
+- [ ] M1 <名称> —— 验收：<可检验的条件>
+- [ ] M2 <名称> —— 验收：<可检验的条件>
+- [ ] M3 <名称> —— 验收：<可检验的条件>
+
+## 当前焦点
+- 当前里程碑：M1
+- 下一步精确动作：<文件/命令/行号级别，新会话拿起来就能做>
+
+## 阶段拆解（当前里程碑内，可选）
+
+<!-- 里程碑内部的细粒度步骤；完成就勾选，别攒到会话末尾。
+     每个阶段收尾把发现/错误写进 .relay/findings.md：relay.py note "…"
+     阶段维护命令：relay.py phase add|done|list -->
+
+- [ ] P1 <本里程碑第一步，一句话可验收>
+
+## 决策与死路（追加式）
+- {date} 初始化计划。
+
+## 接力索引
+- 会话账本：`.relay/state.json`
+- 交接文档：`.relay/journal/HANDOFF-*.md`（以最新为准）
+- 约定：`.relay/` 建议纳入版本库（团队接力）；个人项目可自行 gitignore。
+"""
+
+
+# --------------------------------------------------------------------------- #
+# PLAN.md 刮取（0.x 路径；无任务账本时的日常路径与 migrate 的一次性路径）        #
+# --------------------------------------------------------------------------- #
+
+def plan_lines():
+    try:
+        with open(os.path.join(st.relay_dir(), "PLAN.md"), encoding="utf-8") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def write_plan(lines):
+    with open(os.path.join(st.relay_dir(), "PLAN.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines).rstrip("\n") + "\n")
+
+
+def section_span(lines, title_keyword):
+    """返回 (start, end)：`## ` 标题含 keyword 的段落行区间（end 不含）。"""
+    start = None
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and title_keyword in line:
+            start = i
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if lines[j].startswith("## "):
+            end = j
+            break
+    return start, end
+
+
+def open_phases(limit=5):
+    """当前里程碑内未完成的阶段条目（跳过模板占位）。"""
+    lines = plan_lines()
+    span = section_span(lines, "阶段拆解")
+    if not span:
+        return []
+    start, end = span
+    items = [
+        line.strip()[6:].strip()
+        for line in lines[start:end]
+        if line.strip().startswith("- [ ]")
+    ]
+    return [item for item in items if "<" not in item][:limit]
+
+
+def plan_focus_items():
+    picks = {}
+    for line in plan_lines():
+        s = line.strip()
+        if s.startswith("- 当前里程碑") or s.startswith("- 下一步精确动作"):
+            k, _, v = s[2:].partition("：")
+            picks[k.strip()] = v.strip()
+    return picks
+
+
+def plan_focus_hint():
+    """从 PLAN.md 抽取当前焦点两行，给 Stop 提示用；抽取不到就空串。"""
+    picks = [
+        (line[2:] if line.startswith("- ") else line)
+        for line in (s.strip() for s in plan_lines())
+        if (line.startswith("- 当前里程碑") or line.startswith("- 下一步精确动作"))
+        and "<" not in line
+    ]
+    return ("（" + "；".join(picks) + "）") if picks else ""
+
+
+def clip(text, limit=100):
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def plan_digest(state, max_findings=3):
+    """轻量重锚文本：里程碑 + 未完成任务（或阶段）+ 下一步 + 最近发现，~300 字。"""
+    parts = [
+        f"【接力锚点】{state.get('project')} · 里程碑 {state.get('current_milestone')}"
+    ]
+    nxt = plan_focus_items().get("下一步精确动作", "")
+    if nxt and "<" not in nxt:
+        parts.append(f"下一步：{clip(nxt)}")
+    doc = load_plan()
+    if doc and (doc.get("tasks") or doc.get("milestones")):
+        open_tasks = [t for t in doc.get("tasks", [])
+                      if t.get("status") in ("todo", "doing")][:3]
+        if open_tasks:
+            parts.append("未完成任务：" + "；".join(
+                clip(f"{t['id']} {t['title']}", 40) for t in open_tasks))
+        tail = '落盘：relay.py task done <T#> / note "…"'
+    else:
+        phases = open_phases(3)
+        if phases:
+            parts.append("未完成阶段：" + "；".join(clip(p, 40) for p in phases))
+        tail = '落盘：relay.py note "…" / phase done <名称>'
+    recent = fd.findings_lines()[-max_findings:]
+    if recent:
+        parts.append("最近发现：" + "；".join(clip(fd.finding_body(l), 60) for l in recent))
+    parts.append(tail)
+    return "\n".join(parts)
+
+
+# --------------------------------------------------------------------------- #
+# 任务账本 .relay/plan.json（机器真相；PLAN.md 两段为渲染视图）                  #
+# --------------------------------------------------------------------------- #
+
+PLAN_JSON = "plan.json"
+MAX_VERIFY_TIMEOUT = 600
+MAX_AUTO_RETRIES = 2  # failed 任务的自动重试上限，超过靠人介入
+
+
+def plan_json_path():
+    return os.path.join(st.relay_dir(), PLAN_JSON)
+
+
+def load_plan():
+    try:
+        with open(plan_json_path(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save_plan(doc):
+    doc["updated"] = st.now_iso()
+    path = plan_json_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def new_plan_doc(project):
+    return {
+        "version": 1,
+        "project": project,
+        "created": st.now_iso(),
+        "updated": st.now_iso(),
+        "milestones": [],
+        "tasks": [],
+    }
+
+
+def find_task(doc, key):
+    """按 id 精确或唯一前缀匹配任务。"""
+    key = (key or "").strip().lower()
+    if not key:
+        return None
+    for t in doc.get("tasks", []):
+        if t["id"].lower() == key:
+            return t
+    hits = [t for t in doc.get("tasks", []) if t["id"].lower().startswith(key)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def add_task(doc, title, milestone=None, verify=None, depends=None):
+    nums = [int(m.group(1)) for t in doc.get("tasks", [])
+            for m in [re.match(r"T(\d+)$", t["id"])] if m]
+    task = {
+        "id": f"T{max(nums, default=0) + 1}",
+        "title": title,
+        "milestone": milestone,
+        "status": "todo",
+        "depends": list(depends or []),
+        "verify": ({"type": "shell", "cmd": verify} if verify
+                   else {"type": "manual", "cmd": None}),
+        "attempts": 0,
+        "claimed_by": None,
+        "claimed_at": None,
+        "result": None,
+        "created": st.now_iso(),
+        "updated": st.now_iso(),
+    }
+    doc.setdefault("tasks", []).append(task)
+    return task
+
+
+def milestone_of(doc, mid):
+    for m in doc.get("milestones", []):
+        if m.get("id") == mid:
+            return m
+    return None
+
+
+def ensure_milestone(doc, mid, title=""):
+    m = milestone_of(doc, mid)
+    if not m:
+        m = {"id": mid, "title": title, "acceptance": "", "status": "active"}
+        doc.setdefault("milestones", []).append(m)
+    return m
+
+
+def _lease_valid(task, lease_minutes):
+    if not task.get("claimed_at"):
+        return False
+    try:
+        started = datetime.fromisoformat(task["claimed_at"])
+    except ValueError:
+        return False
+    age = (datetime.now(timezone.utc) - started).total_seconds()
+    return 0 <= age < lease_minutes * 60
+
+
+def release_stale_claims(doc, lease_minutes=60):
+    """回收过期认领（会话崩溃/超时留下的 doing），返回释放的任务 id。"""
+    freed = []
+    for t in doc.get("tasks", []):
+        if t.get("status") == "doing" and not _lease_valid(t, lease_minutes):
+            t["status"] = "todo"
+            t["claimed_by"] = None
+            t["claimed_at"] = None
+            freed.append(t["id"])
+    return freed
+
+
+def next_actionable(doc, lease_minutes=60):
+    """依赖解析出下一个可执行任务：todo / 过期租约的 doing / 未超限的 failed。"""
+    done_ids = {t["id"] for t in doc.get("tasks", []) if t.get("status") == "done"}
+    for t in doc.get("tasks", []):
+        s = t.get("status")
+        if s == "doing" and _lease_valid(t, lease_minutes):
+            continue  # 别人手里有新鲜租约
+        retryable_fail = s == "failed" and int(t.get("attempts", 0)) < MAX_AUTO_RETRIES
+        if s not in ("todo", "doing") and not retryable_fail:
+            continue
+        deps = t.get("depends") or []
+        if any(d not in done_ids for d in deps):
+            continue
+        return t
+    return None
+
+
+def claim_task(task, holder):
+    task["status"] = "doing"
+    task["claimed_by"] = holder
+    task["claimed_at"] = st.now_iso()
+    task["updated"] = st.now_iso()
+
+
+def run_verify(task, cwd, timeout=MAX_VERIFY_TIMEOUT):
+    """执行 shell 验收命令；返回 (passed, detail)，manual 验收返回 (None, 'manual')。"""
+    v = task.get("verify") or {}
+    if v.get("type") != "shell" or not v.get("cmd"):
+        return None, "manual"
+    try:
+        r = subprocess.run(v["cmd"], shell=True, cwd=cwd, capture_output=True,
+                           text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        task["result"] = {"exit": "timeout", "tail": f"验收超时（>{timeout}s）"}
+        return False, task["result"]["tail"]
+    except OSError as e:
+        task["result"] = {"exit": "error", "tail": str(e)}
+        return False, str(e)
+    tail = ((r.stdout or "") + (r.stderr or ""))[-400:]
+    task["result"] = {"exit": r.returncode, "tail": tail}
+    return r.returncode == 0, tail
+
+
+def render_plan_md(doc, state=None):
+    """把「里程碑/阶段拆解」两段渲染回 PLAN.md（其余段落不动）。"""
+    path = os.path.join(st.relay_dir(), "PLAN.md")
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    changed = False
+    cur = (state or {}).get("current_milestone")
+    if doc.get("milestones"):
+        gen = ["## 里程碑", ""]
+        for m in doc["milestones"]:
+            mark = "x" if m.get("status") == "done" else " "
+            line = f"- [{mark}] {m['id']} {m.get('title', '')}".rstrip()
+            if m.get("acceptance"):
+                line += f" —— 验收：{m['acceptance']}"
+            gen.append(line)
+        span = section_span(lines, "里程碑")
+        if span:
+            lines[span[0]:span[1]] = gen
+            changed = True
+    tasks = [t for t in doc.get("tasks", [])
+             if not cur or t.get("milestone") in (None, cur)]
+    if tasks:
+        gen = [
+            "## 阶段拆解（当前里程碑内，可选）",
+            "",
+            '<!-- 由 relay.py task/phase 命令生成，真相源 .relay/plan.json；'
+            '发现记 findings：relay.py note "…" -->',
+            "",
+        ]
+        marks = {"doing": "（进行中）", "blocked": "（受阻）", "failed": "（失败）"}
+        for t in tasks:
+            mark = "x" if t["status"] == "done" else " "
+            gen.append(f"- [{mark}] {t['id']} {t['title']}{marks.get(t['status'], '')}")
+        gen.append("")
+        span = section_span(lines, "阶段拆解")
+        if span:
+            lines[span[0]:span[1]] = gen
+            changed = True
+    if changed:
+        write_plan(lines)
+
+
+def scrape_plan_md():
+    """从 PLAN.md 刮取里程碑与阶段条目（migrate 的一次性路径）。"""
+    lines = plan_lines()
+    milestones = []
+    span = section_span(lines, "里程碑")
+    if span:
+        for line in lines[span[0] + 1: span[1]]:
+            m = re.match(
+                r"^- \[( |x)\]\s*(M\d+)\s*(.*?)(?:\s*——\s*验收：?\s*(.*))?$",
+                line.strip(),
+            )
+            if m:
+                milestones.append({
+                    "id": m.group(2),
+                    "title": m.group(3).strip(),
+                    "acceptance": (m.group(4) or "").strip(),
+                    "status": "done" if m.group(1) == "x" else "todo",
+                })
+    cur = (plan_focus_items().get("当前里程碑") or "").strip() or None
+    tasks = []
+    span = section_span(lines, "阶段拆解")
+    if span:
+        for line in lines[span[0] + 1: span[1]]:
+            m = re.match(r"^- \[( |x)\]\s*(.+)$", line.strip())
+            if not m:
+                continue
+            title = m.group(2).strip()
+            if "<" in title:
+                continue  # 模板占位
+            tasks.append({"title": title, "done": m.group(1) == "x"})
+    return milestones, tasks, cur

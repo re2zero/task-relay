@@ -1,0 +1,1 @@
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "【会话接力】项目「非严格场景」处于接力协议中（当前里程碑 M1）。\n计划刚初始化：读 .relay/PLAN.md，把目标与里程碑填实后从当前焦点开始。\n若本会话与该计划无关：运行 relay.py（见 session-relay 插件 scripts/） skip，Stop 钩子即不再提醒。\n（已登记为会话 #1。）"}}

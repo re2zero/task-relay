@@ -1,26 +1,28 @@
 ---
 name: session-relay
-description: 多会话接力协议：为跨多个会话的长任务提供计划层（.relay/PLAN.md）、交接协议（journal/HANDOFF-NNN.md）与接力自动化（SessionStart/Stop 钩子注入、自动排程新会话接力、/relay 命令、无头链式会话）。当用户提到「接力、交接、handoff、relay、多会话、新会话继续、自动接力、上下文快满、被压缩、继续上次的工作」，或任务含多个里程碑预计超出单会话上下文，或项目里存在 .relay/ 目录时使用。
+description: Agent 自动任务管理：任务规划（.relay/plan.json 任务账本）→ 自动完成（task/verify 认领验收闭环、无人值守 run）→ 会话接力（.relay/PLAN.md + journal/HANDOFF-NNN.md、SessionStart/Stop 钩子注入、自动排程新会话、/relay 命令）。当用户提到「接力、交接、handoff、relay、多会话、新会话继续、自动接力、上下文快满、被压缩、继续上次的工作、任务管理、下一个任务」，或任务含多个里程碑预计超出单会话上下文，或项目里存在 .relay/ 目录时使用。
 ---
 
-# 会话接力（Session Relay）
+# 会话接力（Session Relay）——任务规划 → 自动完成 → 会话接力
 
-长项目跨多个会话时，靠聊天记忆续作必然失真。本协议把「该记住的」落成项目内文件，让任何一个新会话都能无损接手：**计划**定方向，**协议**定交接格式与节拍，**接力**靠钩子与命令自动化。
+长项目跨多个会话时，靠聊天记忆续作必然失真。本协议把「该记住的」落成项目内文件，把「该做完的」落成任务账本，让任何一个新会话都能无损接手、无人值守也能闭环跑完。
 
 ## 文件契约（项目根下 `.relay/`）
 
 ```
 .relay/
-  PLAN.md                 计划层真相源：目标、里程碑+验收、当前焦点、阶段拆解、决策与死路
+  PLAN.md                 计划层人读视图：目标、决策与死路为散文；里程碑/任务看板由命令渲染
+  plan.json               任务真相：任务/依赖/验收命令/认领租约（task 命令维护）
   findings.md             证据层：append-only 的发现/错误/命令输出摘要（磁盘工作记忆）
   state.json              机读会话账本（由 relay.py 维护，勿手改除非关 strict_stop）
   journal/HANDOFF-NNN.md  每会话一篇的交接文档，编号递增，最新为准
+  runs.jsonl              无人值守执行器逐轮日志
 ```
 
 ## 会话节拍（协议核心，四拍）
 
-1. **开场**：SessionStart 钩子已自动注入接力简报（计划名、当前里程碑、上一会话交接、未完成阶段）。若未见注入且项目有 `.relay/`，主动读 `state.json` 与最新 HANDOFF。
-2. **工作中**：每完成一个阶段/里程碑、做出关键决策、走入死路或解决一个错误，**立即**落盘——阶段勾 `phase done`、发现追加 `note "…"`、里程碑勾 PLAN.md；不要攒到会话末尾。完成一个里程碑后**不要停下等待指示**——读下一里程碑继续推进；只有上下文将满或整个计划完成才收尾。
+1. **开场**：SessionStart 钩子已自动注入接力简报（计划名、当前里程碑、上一会话交接、未完成任务/阶段）。若未见注入且项目有 `.relay/`，主动读 `state.json` 与最新 HANDOFF。
+2. **工作中**：有任务账本时以 `next-task` 给出的当前任务为准——`task claim T#` 认领，完成即 `task verify T#`（shell 验收）或附证据 `task done T#`；没有账本就按 PLAN.md「当前焦点」。每完成一个阶段/里程碑、做出关键决策、走入死路或解决一个错误，**立即**落盘——发现追加 `note "…"`、任务勾账本；不要攒到会话末尾。完成一个任务后**不要停下等待指示**——`next-task` 领下一个继续；只有上下文将满或整个计划完成才收尾。
 3. **收尾（交接三步，必做）**：
    1. 更新 `.relay/PLAN.md`：勾里程碑、刷新「当前焦点/下一步精确动作」；
    2. 写 `.relay/journal/HANDOFF-NNN.md`（编号 = 上一会话 +1；模板见下；**写入前先用 git status/diff 或重跑关键命令验证，禁止凭记忆写结论**）；
@@ -28,40 +30,56 @@ description: 多会话接力协议：为跨多个会话的长任务提供计划�
    - strict_stop 开启时，不登记就结束会话会被 Stop 钩子拦回执行这三步。
 4. **接力**：新会话开场注入简报后，读最新 HANDOFF → 调 `ReadSessionContext(strategy="handoff", sessionId="<上一会话id>")` 拉取上一会话上下文 → 用不超过三行向用户汇报「上次到哪、本次做什么、第一个动作」→ 直接开干，**不重新调查已定事项**。
 
+## 任务账本（有 plan.json 时的工作方式）
+
+```bash
+python3 <relay.py> next-task              # 依赖解析出的下一个可做任务 + 领取指引
+python3 <relay.py> task claim T1          # 认领（租约防并发会话重复做）
+python3 <relay.py> task verify T1         # shell 验收：过→done，败→failed（自动重试≤2）
+python3 <relay.py> task add "标题" --verify "命令"   # 建任务；手动验收则不加 --verify
+python3 <relay.py> task done|blocked|todo T1
+```
+
+- 验收命令是「完成」的硬定义：**优先给可执行的验收**（测试/编译/lint），给不出就手动验收——必须先给证据再 `task done`。
+- `task blocked T1 "原因"` 把受阻说清楚，执行器不会误选它。
+- 里程碑下所有任务 done 时里程碑自动勾掉，PLAN.md 看板同步渲染。
+
 ## 磁盘工作记忆（防上下文丢失，与节拍 2 配套）
 
 上下文窗口 = 内存（易失、有限），文件系统 = 磁盘（持久、无限）。**任何值得复用的东西立刻写盘**，不指望它活到会话结束。
-
-| 内容 | 落到哪 | 命令 |
-|---|---|---|
-| 发现、结论、错误与解法、命令输出摘要 | `.relay/findings.md`（append-only） | `python3 <relay.py> note "内容（带证据：文件:行号）"` |
-| 里程碑内部的细粒度步骤 | `PLAN.md` 的「阶段拆解」 | `phase add "P2 名字"` / `phase done P2` / `phase list` |
-| 会话流水与测试结果 | `journal/HANDOFF-NNN.md` | `handoff` 登记时提示本会话 findings 条数 |
 
 三条纪律：
 
 1. **两步落盘**：每完成 2 次探索/检索（读文件、跑命令、查文档），就把关键发现追加一条 `note`。多模态/长输出尤其如此——它们是丢失最快的信息。
 2. **错误必记**：踩过的坑、失败的尝试、为什么放弃，全部进 findings 或 PLAN 的「决策与死路」，防止下一个会话重蹈覆辙。
-3. **决策前先读**：做重要取舍前先读 `PLAN.md` 的当前焦点与阶段，让目标回到注意力窗口里，再决定。
+3. **决策前先读**：做重要取舍前先读 `PLAN.md` 的当前焦点与任务账本，让目标回到注意力窗口里，再决定。
 
-注入节流：`UserPromptSubmit` 钩子只在**计划内容变化**时注入锚点（里程碑/阶段/最近发现），未变化时静默，每 5 轮强制重锚一次——不要靠"每轮复述计划"维持记忆。
+注入节流：`UserPromptSubmit` 钩子只在**计划内容变化**时注入锚点（里程碑/未完成任务/最近发现），未变化时静默，每 5 轮强制重锚一次——不要靠"每轮复述计划"维持记忆。
 
 ## 上下文阈值规则（何时主动切会话）
 
-- 出现压缩预警、或判断剩余上下文不足以再完成一个完整里程碑时：**立即执行交接三步**；auto_relay 开启（默认）时按下一节「自动接力编排」排下一轮，关闭时才请用户开新会话说「接力」或 /relay next。
+- 出现压缩预警、或判断剩余上下文不足以再完成一个完整里程碑时：**立即执行交接三步**；auto_relay 开启（默认）时按下一节「自动接力编排」续链，关闭时才请用户开新会话说「接力」或 /relay next。
 - 若仍被自动压缩：SessionStart 会以 `compact` 原因再次注入，提醒核对压缩前的进展是否已落盘——照做，把漏掉的补进 HANDOFF。
 - **收到 Stop 钩子的【会话接力】提示时**（任务做完停下来了但计划未完成）：按提示二选一——上下文仍充裕就直接继续提示里给出的「下一步精确动作」，不要停下等待指示；上下文将满才走交接三步。
-- 无人值守场景用 `scripts/relay-chain.sh` 链式开新会话（见插件 README）。
+- 无人值守场景用 `run` 执行闭环（见下）。
 
 ## 自动接力编排（交接登记后立即执行）
 
-`handoff` 登记的输出**含「【自动接力】」时**（auto_relay 默认开启、计划未完成），立即调用宿主调度器排一次性延时任务，不要等用户指示：
+`handoff` 登记的输出**含「【自动接力】」时**，按其中给出的通道续链，不要等用户指示。通道由宿主能力决定：
 
-- **CronCreate**：`delayMinutes` 用输出提示值（默认 2）、`recurring: false`、`maxRuns: 1`、title「会话接力·自动续作」、prompt 一字不差用输出里给出的全文（内含上一会话 sessionId，供新会话调 ReadSessionContext 接上上下文）。
-- 排程成功后告知用户：约 N 分钟后自动开新会话接力，本会话可以关闭。
-- **防重**：仅当 handoff 输出含【自动接力】才排——防重位由脚本维护（handoff 置位、新会话开场自动清除），不要凭记忆重复排程。
-- 排程失败或宿主不支持调度器：退回手动路径——请用户开新会话说「接力」。
-- 计划完成（status=done）后不再排程；用户可用 `/relay auto off` 关闭、`/relay auto delay N` 调整间隔。
+- **ZCode（cron-tool）**：立即调用 **CronCreate**——`delayMinutes` 用输出提示值（默认 2）、`recurring: false`、`maxRuns: 1`、title「会话接力·自动续作」、prompt 一字不差用输出里给出的全文（内含上一会话 sessionId，供新会话调 ReadSessionContext 接上上下文）。排程成功后告知用户：约 N 分钟后自动开新会话接力，本会话可以关闭。
+- **无调度器的宿主（headless）**：按指引运行 `python3 <relay.py> run --once` 无头开新会话续作。
+- **皆无（manual）**：按指引请用户开新会话说「接力」。
+- **防重**：仅当 handoff 输出含【自动接力】才行动——防重位由脚本维护（handoff 置位、新会话开场自动清除），不要凭记忆重复排程；跑在无人值守 `run` 循环里时（环境有 RELAY_NO_AUTO=1）不要自行排程，链条归 runner。
+- 计划完成（status=done）后不再续链；用户可用 `/relay auto off` 关闭、`/relay auto delay N` 调整间隔。
+
+## 无人值守执行闭环
+
+```bash
+python3 <relay.py> run --max 8        # 认领→开无头会话执行→轮后验收→下一轮
+```
+
+退出条件：任务账本全部 done / PLAN.md 顶部 `<!-- RELAY:EXIT -->` / state.json done / 最大轮数 / 连续 3 轮任务账本无变化（熔断）。逐轮日志 `.relay/runs.jsonl`。`relay-chain.sh` 是它的兼容入口。
 
 ## HANDOFF 模板
 
@@ -96,8 +114,12 @@ description: 多会话接力协议：为跨多个会话的长任务提供计划�
 SR=$(find ~/.zcode/cli/plugins/cache -path "*session-relay*/scripts/relay.py" 2>/dev/null | sort | tail -1)
 python3 "$SR" init|status|next|handoff|skip|milestone M2|complete
 python3 "$SR" note "发现（带证据）"        # 追加 findings
-python3 "$SR" phase add|done|list         # 维护阶段拆解
-python3 "$SR" digest                      # 打印轻量锚点（无钩子宿主可用）
+python3 "$SR" task add|list|done|blocked|todo|claim|verify   # 任务账本
+python3 "$SR" next-task                    # 下一个可执行任务
+python3 "$SR" phase add|done|list          # 阶段（有账本时等价 task）
+python3 "$SR" migrate                      # 旧 PLAN.md → plan.json（一次性）
+python3 "$SR" run --max 8                  # 无人值守执行闭环
+python3 "$SR" digest                       # 打印轻量锚点（无钩子宿主可用）
 ```
 
 - `init` 初始化计划（`/relay init` 同效）；`skip` 声明本会话与计划无关；
@@ -107,3 +129,4 @@ python3 "$SR" digest                      # 打印轻量锚点（无钩子宿主
 
 - `.relay/` 建议纳入版本库（团队可见的接力资产）；个人不想入库就 gitignore。
 - 交接文档是给「新会话的自己」看的：宁可具体到命令，不要写形容词。
+- 任务账本是给执行器看的：状态以 plan.json 为准，别只改 PLAN.md 的复选框。

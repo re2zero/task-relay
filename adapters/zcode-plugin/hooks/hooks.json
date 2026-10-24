@@ -8,6 +8,8 @@
             "command": "python3",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "--profile",
+              "zcode",
               "hook",
               "session-start"
             ],
@@ -25,6 +27,8 @@
             "command": "python3",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "--profile",
+              "zcode",
               "hook",
               "user-prompt"
             ],
@@ -42,6 +46,8 @@
             "command": "python3",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "--profile",
+              "zcode",
               "hook",
               "stop"
             ],

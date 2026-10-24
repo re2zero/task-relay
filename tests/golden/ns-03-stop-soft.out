@@ -1,0 +1,1 @@
+{"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": "【会话接力】计划未完成（当前里程碑：M1），本会话尚未交接。请二选一：\na) 上下文仍充裕 → 直接继续推进上面的「下一步精确动作」，不要停下等待指示；\nb) 上下文将满、或本轮工作需要收束 → 执行交接三步（更新 PLAN.md → 写 .relay/journal/HANDOFF-002.md → relay.py（见 session-relay 插件 scripts/） handoff），登记后按【自动接力】指引排程，即可结束。\n若本会话与计划无关：运行 relay.py（见 session-relay 插件 scripts/） skip。"}}

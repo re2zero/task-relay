@@ -1,82 +1,13 @@
 #!/usr/bin/env bash
-# relay-chain.sh —— 无人值守链式接力（宿主可插拔，实验性）
+# relay-chain.sh —— 无人值守链式接力的兼容入口（0.6 起逻辑并入 relay.py run / runner.py）。
 #
-# 原理：循环用「全新无头会话」推进 .relay 计划（阈值→交接→新会话→播种的闭环）。
-# 每轮会话的提示词以「[relay 第N轮]」开头——多数宿主用提示词首句作会话标题，
-# 因此界面会话列表里可直接辨认接力会话。
-#
-# 用法（在被接力项目根目录）：
+# 用法不变：
 #   bash relay-chain.sh [最大轮数=8]
-# 选择执行宿主：
-#   RELAY_AGENT=zcode   （默认）node <ZCODE_CLI> -p <提示词> --cwd <项目>
-#   RELAY_AGENT=claude  claude -p <提示词>（cd 到项目目录执行）
-#   RELAY_AGENT=bitfun  openbitfun exec <提示词> --auto（cd 到项目目录执行）
-#   RELAY_AGENT=custom  必须提供 RELAY_AGENT_CMD 模板，{prompt}/{cwd} 为占位符，如：
-#                       RELAY_AGENT_CMD='omp -p "{prompt}" --cwd "{cwd}"'
-#                       （pi / omp 等宿主确认其无头调用方式后即可接入）
-# 其他环境变量：
-#   ZCODE_CLI（默认 /opt/ZCode/resources/glm/zcode.cjs）、CLAUDE_BIN（默认 claude）、
-#   BITFUN_BIN（默认 openbitfun）、PROJECT_DIR、RELAY_PROMPT（覆盖每轮提示词正文）
-# 退出条件（任一）：
-#   1) .relay/PLAN.md 顶部出现退出标记：<!-- RELAY:EXIT -->（精确 HTML 注释形式）
-#   2) .relay/state.json 的 status == "done"
-#   3) 达到最大轮数（熔断，防死循环）
-# 首次使用建议 `bash relay-chain.sh 1` 干跑一轮，确认该宿主无头会话内协议已生效。
-
+#   RELAY_AGENT=zcode|claude|bitfun|custom  RELAY_AGENT_CMD='…{prompt}…{cwd}…'  RELAY_PROMPT='…'
+# 以上环境变量语义照旧，由执行器解释；新增能力（任务认领、验收闭环、无进展熔断、
+# runs.jsonl 日志、--once/--lease/--fuse/--project）见 `python3 relay.py run --help`。
+#
+# 0.6 起每轮提示词按任务账本动态生成（当前任务 + 验收要求），执行器给子会话
+# 注入 RELAY_NO_AUTO=1——无头链的排程权归 runner，防止双链失控。
 set -euo pipefail
-
-MAX_ROUNDS="${1:-8}"
-PROJECT="${PROJECT_DIR:-$PWD}"
-STATE="$PROJECT/.relay/state.json"
-PLAN="$PROJECT/.relay/PLAN.md"
-
-[ -f "$STATE" ] || { echo "[chain] 未找到 $STATE：先初始化接力计划（/relay init 或 relay.py init）"; exit 1; }
-
-state_done() {
-  python3 - "$STATE" <<'PY'
-import json, sys
-try:
-    sys.exit(0 if json.load(open(sys.argv[1])).get("status") == "done" else 1)
-except Exception:
-    sys.exit(1)
-PY
-}
-
-run_agent() { # $1 = 本轮完整提示词
-  case "${RELAY_AGENT:-zcode}" in
-    zcode)
-      node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "$1" --cwd "$PROJECT"
-      ;;
-    claude)
-      (cd "$PROJECT" && "${CLAUDE_BIN:-claude}" -p "$1")
-      ;;
-    bitfun)
-      (cd "$PROJECT" && "${BITFUN_BIN:-openbitfun}" exec "$1" --auto)
-      ;;
-    custom)
-      _cmd="${RELAY_AGENT_CMD:?custom 需设置 RELAY_AGENT_CMD，{prompt}/{cwd} 为占位符}"
-      _cmd="${_cmd//\{prompt\}/$1}"
-      _cmd="${_cmd//\{cwd\}/$PROJECT}"
-      bash -c "$_cmd"
-      ;;
-    *)
-      echo "[chain] 未知 RELAY_AGENT: ${RELAY_AGENT}（可选 zcode|claude|custom）"; exit 1
-      ;;
-  esac
-}
-
-ROUND_PROMPT="${RELAY_PROMPT:-先读 .relay/PLAN.md 与 .relay/journal/ 下最新交接文档，按项目接力协议继续推进当前里程碑；完成一个里程碑或判断上下文将满时，立即执行交接三步（更新 PLAN.md、写 HANDOFF 交接文档、登记）。本会话结束前必须完成交接三步。若计划已全部完成：在 .relay/PLAN.md 顶部另起一行写入退出标记（HTML 注释内写 RELAY:EXIT，形如 <!-- RELAY:EXIT -->），并把 .relay/state.json 的 status 置为 done（或运行 relay.py complete）。}"
-
-for i in $(seq 1 "$MAX_ROUNDS"); do
-  if grep -q -- '<!-- RELAY:EXIT -->' "$PLAN" 2>/dev/null; then
-    echo "[chain] 检测到退出标记，计划完成，共 $((i-1)) 轮"; exit 0
-  fi
-  if state_done; then
-    echo "[chain] state.json status=done，计划完成，共 $((i-1)) 轮"; exit 0
-  fi
-  echo "[chain] 第 $i/$MAX_ROUNDS 轮（宿主 ${RELAY_AGENT:-zcode}）：启动全新接力会话"
-  run_agent "[relay 第${i}轮] $ROUND_PROMPT"
-done
-
-echo "[chain] 达到最大轮数 $MAX_ROUNDS，熔断停止（计划未完成，最新交接见 .relay/journal/）"
-exit 2
+exec python3 "$(cd "$(dirname "$0")" && pwd)/relay.py" run "$@"

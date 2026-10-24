@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 — 2026-10-24
+
+- **分层重构（Port / Adapter）**：core 拆为 `relay_core/` 包——`contract`（规范事件 ×6、规范响应 ×3：inject/block/none）+ `profiles`（每宿主一个 Profile：normalize 入站归一 / render 出站渲染）+ `capabilities`（能力表）。宿主知识（stdin 字段嗅探、输出 JSON 形状、脚本指路）全部移出内核；缺省 generic profile 与 0.x 行为**逐字节一致**（`tests/golden/` 黄金回放锁定，`tests/test_replay.py` 守护）。
+- **「开新会话贴接力提示词」成为一等能力**（`schedule_mode`：cron-tool / headless / manual）：ZCode = CronCreate 排程 + 无头 `-p`；Claude Code / BitFun = 无头 CLI；pi / omp 未确认降级手动。交接后的【自动接力】指引与 Stop 断链防护文案按宿主能力分流——不再对没有调度器的宿主硬念 CronCreate。
+- **适配器私有 profile**：`adapters/*/profile_<host>.py`（不随 core 同步）。hooks.json 传 `--profile zcode|claude`；BitFun 安装器用 `--profile-file`；pi 走规范 JSON（relay.ts 消费 `{action, text|reason}`）。
+- **任务账本（`.relay/plan.json`）**：新增 `task add|list|done|blocked|todo|claim|verify`、`next-task`（依赖解析 + 领取指引）、`migrate`（旧 PLAN.md 一次性迁移）。任务真相迁到 plan.json（状态/依赖/验收命令/认领租约/重试计数），PLAN.md 的「里程碑/阶段拆解」变为渲染视图，散文段照旧自由维护；`phase` 命令在有无账本时分别路由 task / 旧刮取，行为兼容。
+- **执行闭环（`relay.py run`，runner）**：`relay-chain.sh` 变薄委托。每轮提示词按任务账本**动态生成**（当前任务 + 验收要求）、认领租约（过期回收）、shell 验收轮后结算（通过→done / 失败→failed，手动验收未确认→释放重试）、**无进展熔断**（默认连续 3 轮账本无变化）、逐轮落 `runs.jsonl`。runner 给子会话注入 `RELAY_NO_AUTO=1`——无头链的排程权归 runner，防止双链失控。
+- **稳健性**：state.json 原子写（tmp + os.replace）+ fcntl 跨进程锁（并发钩子不再互踩）；注入节流与写守卫计数入锁。
+- **测试与 CI**：`tests/`（黄金回放 + 任务账本 + runner + 契约/profile，32 例）；GitHub Actions（py3.10/3.12 × `sync-core --check` + unittest）。`sync-core.sh` 升级为整目录同步（profile 文件不受影响）。
+- 协议文档升 v0.4：分层架构、能力矩阵、数据契约 v2（plan.json / runs.jsonl）。
+
 ## 0.5.0 — 2026-10-24
 
 - **磁盘工作记忆（吸收 planning-with-files 核心思想）**：`.relay/` 三层契约成型——`PLAN.md`（方向，新增「阶段拆解」）、`findings.md`（证据，append-only）、`journal/HANDOFF-NNN.md`（交接）。新增 `relay.py note "…"`（别名 `finding`）与 `phase add|done|list`，`handoff` 登记时提示本会话 findings 条数，防止证据只躺在上下文里。

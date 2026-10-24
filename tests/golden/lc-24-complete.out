@@ -1,0 +1,2 @@
+计划已置为 done。
+若使用无人值守链式会话（relay-chain.sh），请同时在 .relay/PLAN.md 顶部写入：<!-- RELAY:EXIT -->
