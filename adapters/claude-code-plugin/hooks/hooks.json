@@ -5,8 +5,30 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" hook-session-start",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" hook session-start",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" hook user-prompt",
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" hook compact",
+            "timeout": 8
           }
         ]
       }
@@ -16,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" hook-stop",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" hook stop",
             "timeout": 10
           }
         ]

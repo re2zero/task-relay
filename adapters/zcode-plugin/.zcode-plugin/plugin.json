@@ -1,6 +1,6 @@
 {
   "name": "session-relay",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Multi-session relay for long projects: a plan layer (.relay/PLAN.md), a handoff protocol (journal/HANDOFF-NNN.md), and relay automation (SessionStart/Stop hooks, /relay command, headless chain script). Multi-session relay for long projects: plan + handoff protocol + automatic relay.",
   "author": { "name": "zero" },
   "license": "MIT",

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 — 2026-10-24
+
+- **磁盘工作记忆（吸收 planning-with-files 核心思想）**：`.relay/` 三层契约成型——`PLAN.md`（方向，新增「阶段拆解」）、`findings.md`（证据，append-only）、`journal/HANDOFF-NNN.md`（交接）。新增 `relay.py note "…"`（别名 `finding`）与 `phase add|done|list`，`handoff` 登记时提示本会话 findings 条数，防止证据只躺在上下文里。
+- **钩子事件归一**：所有适配器改走单一入口 `relay.py hook <session-start|user-prompt|compact|stop|pre-tool|post-tool>`，宿主只做事件名映射；旧 `hook-session-start`/`hook-stop` 保留兼容。
+- **提示锚点 + 节流**：新增 `UserPromptSubmit` 集成点。锚点（里程碑 + 未完成阶段 + 最近 3 条发现）**只在计划变化时注入**，未变化静默、每 5 轮强制重锚，压缩后清空节流记忆；单次目标 ≤300 字。新增 `relay.py digest` 供无钩子宿主手动前置。
+- **ZCode/Claude 适配**：hooks.json 接入 `UserPromptSubmit`；Claude 另接 `PreCompact`（ZCode 无此事件，靠 `SessionStart(compact)`）。
+- **BitFun 适配修正**：依据实查事实——handler 只支持 `type:"command"`（`process`+`args` 判非法）、不注入插件根变量、Stop 续跑上限 3 次；install.sh 增装 `UserPromptSubmit` 并加 `timeout`。
+- **pi / omp 适配（新）**：`adapters/pi-extension/relay.ts`，用扩展 API 把 `session_start`/`input`/`context`/`turn_end` 映射到规范事件；`context` 事件前置锚点，`turn_end` 降级为提示（无 block 语义）。⚠️ 未实机验证。
+- 文档：PROTOCOL 升 v0.3（文件契约三层 + §2.5 磁盘工作记忆与注入节流）；ADAPTERS 重写为事件归一表 + 各宿主实查事实；README 矩阵改为七列（含提示锚点）。
+
 ## 0.4.1 — 2026-10-09
 
 - **Stop 提示分级（核心场景修正）**：接力大多发生在"里程碑做完了、agent 停了、上下文还很空"，而不是上下文将满。Stop 钩子现在从 PLAN.md 抽取「当前里程碑/下一步精确动作」注入提示，二选一：上下文充裕 → 直接继续推进（不要停）；上下文将满 → 才交接三步。strict_stop 语义从"必须交接"改为"必须表态：继续或交接"。

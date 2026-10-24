@@ -56,14 +56,20 @@ if mode == "--uninstall":
     print(f"已从 {hooks_file} 移除 session-relay 钩子条目。")
     sys.exit(0)
 
-for ev, sub in (("SessionStart", "session-start"), ("Stop", "stop")):
-    cmd = f"RELAY_CLI='{relay_cli}' python3 '{relay_cli}' hook-{sub}"
-    hooks.setdefault(ev, []).append({"hooks": [{"type": "command", "command": cmd}]})
+for ev, hook in (
+    ("SessionStart", "session-start"),
+    ("UserPromptSubmit", "user-prompt"),
+    ("Stop", "stop"),
+):
+    cmd = f"RELAY_CLI='{relay_cli}' python3 '{relay_cli}' hook {hook}"
+    hooks.setdefault(ev, []).append(
+        {"hooks": [{"type": "command", "command": cmd, "timeout": 10}]}
+    )
 
 with open(hooks_file, "w", encoding="utf-8") as f:
     json.dump(data, f, ensure_ascii=False, indent=2)
     f.write("\n")
-print(f"已写入 {hooks_file}（SessionStart + Stop），原文件已备份。")
+print(f"已写入 {hooks_file}（SessionStart + UserPromptSubmit + Stop），原文件已备份。")
 PY
 
 [ "$MODE" = "--uninstall" ] && exit 0

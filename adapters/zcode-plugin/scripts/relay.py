@@ -3,7 +3,8 @@
 """session-relay —— 「计划 + 交接协议 + 多会话接力」的状态账本与钩子脚本。
 
 项目数据目录（位于被接力项目的根下）：
-  .relay/PLAN.md                计划层真相源：目标、里程碑、验收、当前焦点、决策与死路
+  .relay/PLAN.md                计划层真相源：目标、里程碑、验收、当前焦点、阶段拆解、决策与死路
+  .relay/findings.md            证据层：append-only 的发现/错误/命令输出摘要（磁盘工作记忆）
   .relay/state.json             机读会话账本（本脚本唯一写入的簿记文件）
   .relay/journal/HANDOFF-NNN.md 每会话交接文档（由模型按协议撰写，本脚本只登记）
 
@@ -11,19 +12,24 @@
   init [名称]        初始化 .relay/（幂等，已存在则只提示）
   status             人读状态摘要
   milestone M2       设置当前里程碑
+  note "内容"        追加一条发现到 findings.md（别名 finding；带日期+里程碑+会话号）
+  phase [add|done|list <名称>]  维护 PLAN.md 的「阶段拆解」清单
+  digest             打印轻量计划锚点（无钩子宿主首条消息前置注入用）
   handoff [路径]     登记本会话交接文档（缺省取 journal/ 最新一篇 HANDOFF）
   skip               声明本会话与计划无关（Stop 钩子不再提醒）
   next               打印接力简报（新会话的接力入口）
   auto [on|off|delay N]  查看/设置自动接力（交接后自动排程新会话）
   complete           将计划置为完成（无人值守链请同时在 PLAN.md 写入 <!-- RELAY:EXIT -->）
-  hook-session-start [钩子] SessionStart：登记会话并注入接力上下文（含 compact 重锚定）
-  hook-stop          [钩子] Stop：会话结束但交接未写时提醒/阻止
+  hook <event>       [钩子] 统一入口：session-start|stop|user-prompt|compact|pre-tool|post-tool
+  hook-session-start [钩子] 等价 hook session-start（旧接口保留）
+  hook-stop          [钩子] 等价 hook stop（旧接口保留）
 
 钩子经 stdin 收事件 JSON；输出为严格 JSON（hookSpecificOutput.additionalContext 注入
 上下文；Stop 严格模式下用 decision/reason 请求续跑）。其余子命令输出人读文本。
 """
 
 import glob
+import hashlib
 import json
 import os
 import sys
@@ -49,6 +55,14 @@ PLAN_TEMPLATE = """# 项目计划：{name}
 - 当前里程碑：M1
 - 下一步精确动作：<文件/命令/行号级别，新会话拿起来就能做>
 
+## 阶段拆解（当前里程碑内，可选）
+
+<!-- 里程碑内部的细粒度步骤；完成就勾选，别攒到会话末尾。
+     每个阶段收尾把发现/错误写进 .relay/findings.md：relay.py note "…"
+     阶段维护命令：relay.py phase add|done|list -->
+
+- [ ] P1 <本里程碑第一步，一句话可验收>
+
 ## 决策与死路（追加式）
 - {date} 初始化计划。
 
@@ -61,6 +75,133 @@ PLAN_TEMPLATE = """# 项目计划：{name}
 
 def now_iso():
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+FINDINGS_HEADER = """# 发现与证据（append-only）
+
+<!-- 磁盘工作记忆：每 2 次探索/检索、每解决一个错误，就追加一条，不要攒到会话末尾。
+     一条一行，带证据：文件:行号 / 命令输出摘要 / 结论。本文件只追加不删改。
+     写 HANDOFF 时从这里摘录关键项进「关键决策与死路」。
+     命令：relay.py note "内容" -->
+
+"""
+
+INJECT_REFRESH_ROUNDS = 5
+
+
+def findings_path():
+    return os.path.join(relay_dir(), "findings.md")
+
+
+def append_finding(state, text, session_no=None):
+    path = findings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(FINDINGS_HEADER)
+    tag = state.get("current_milestone", "M?")
+    suffix = f"#{session_no}" if session_no else f"#{len(state.get('sessions', []))}"
+    line = f"- {now_iso()[:16].replace('T', ' ')} [{tag}·{suffix}] {text}\n"
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(line)
+    return line
+
+
+def findings_lines():
+    try:
+        with open(findings_path(), encoding="utf-8") as f:
+            return [
+                line.rstrip("\n")
+                for line in f
+                if line.startswith("- ") and "<!--" not in line
+            ]
+    except OSError:
+        return []
+
+
+def count_session_findings(state, session_no):
+    marker = f"·#{session_no}]"
+    return sum(1 for line in findings_lines() if marker in line)
+
+
+def plan_lines():
+    try:
+        with open(os.path.join(relay_dir(), "PLAN.md"), encoding="utf-8") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def section_span(lines, title_keyword):
+    """返回 (start, end)：`## ` 标题含 keyword 的段落行区间（end 不含）。"""
+    start = None
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and title_keyword in line:
+            start = i
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if lines[j].startswith("## "):
+            end = j
+            break
+    return start, end
+
+
+def open_phases(limit=5):
+    """当前里程碑内未完成的阶段条目（跳过模板占位）。"""
+    lines = plan_lines()
+    span = section_span(lines, "阶段拆解")
+    if not span:
+        return []
+    start, end = span
+    items = [
+        line.strip()[6:].strip()
+        for line in lines[start:end]
+        if line.strip().startswith("- [ ]")
+    ]
+    return [item for item in items if "<" not in item][:limit]
+
+
+def plan_focus_items():
+    picks = {}
+    for line in plan_lines():
+        s = line.strip()
+        if s.startswith("- 当前里程碑") or s.startswith("- 下一步精确动作"):
+            k, _, v = s[2:].partition("：")
+            picks[k.strip()] = v.strip()
+    return picks
+
+
+def clip(text, limit=100):
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def finding_body(line):
+    """把 `- 时间 [M1·#3] 内容` 收敛成内容本身。"""
+    return line.split("] ", 1)[-1] if "] " in line else line
+
+
+def plan_digest(state, max_findings=3):
+    """轻量重锚文本：里程碑 + 未完成阶段 + 下一步 + 最近发现。控制在 ~300 字。"""
+    focus = plan_focus_items()
+    parts = [
+        f"【接力锚点】{state.get('project')} · 里程碑 {state.get('current_milestone')}"
+    ]
+    nxt = focus.get("下一步精确动作", "")
+    if nxt and "<" not in nxt:
+        parts.append(f"下一步：{clip(nxt)}")
+    phases = open_phases(3)
+    if phases:
+        parts.append("未完成阶段：" + "；".join(clip(p, 40) for p in phases))
+    recent = findings_lines()[-max_findings:]
+    if recent:
+        parts.append("最近发现：" + "；".join(clip(finding_body(l), 60) for l in recent))
+    parts.append('落盘：relay.py note "…" / phase done <名称>')
+    return "\n".join(parts)
+
 
 
 def project_root():
@@ -216,7 +357,97 @@ def cmd_milestone(argv):
     state = load_state()
     state["current_milestone"] = argv[0]
     save_state(state)
+    # 同步 PLAN.md 的「当前焦点」，避免账本与计划层漂移
+    lines = plan_lines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith("- 当前里程碑："):
+            lines[i] = f"- 当前里程碑：{argv[0]}"
+            write_plan(lines)
+            break
     print(f"当前里程碑 → {argv[0]}")
+
+
+def session_no(state, stdin=None):
+    sid = current_session_id(stdin)
+    entry = find_session(state, sid) if sid else None
+    if entry:
+        return entry["n"]
+    active = [s for s in state.get("sessions", []) if s.get("status") == "active"]
+    if active:
+        return active[-1]["n"]
+    return len(state.get("sessions", [])) + 1
+
+
+def write_plan(lines):
+    with open(os.path.join(relay_dir(), "PLAN.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines).rstrip("\n") + "\n")
+
+
+def cmd_note(argv):
+    if not argv:
+        sys.exit('用法：note "发现/结论/错误（带证据：文件:行号或命令输出摘要）"')
+    state = load_state()
+    line = append_finding(state, " ".join(argv), session_no(state))
+    print(f"已追加到 .relay/findings.md：\n{line.rstrip()}")
+
+
+def cmd_phase(argv):
+    sub = argv[0] if argv else "list"
+    lines = plan_lines()
+    span = section_span(lines, "阶段拆解")
+    if sub == "list":
+        if not span:
+            print('PLAN.md 没有「阶段拆解」段落。用 phase add "P1 …" 自动创建。')
+            return
+        start, end = span
+        body = [line for line in lines[start + 1 : end] if line.strip().startswith("- [")]
+        print("\n".join(body) if body else "（空）")
+        return
+    if sub == "add":
+        if len(argv) < 2:
+            sys.exit('用法：phase add "P2 阶段名"')
+        name = " ".join(argv[1:]).strip()
+        if not name.startswith(("- [ ] ", "- [x] ")):
+            name = "- [ ] " + name
+        if span:
+            start, end = span
+            insert_at = end
+            while insert_at > start + 1 and not lines[insert_at - 1].strip():
+                insert_at -= 1
+            lines.insert(insert_at, name)
+        else:
+            anchor = section_span(lines, "决策与死路")
+            at = anchor[0] if anchor else len(lines)
+            lines[at:at] = ["## 阶段拆解（当前里程碑内，可选）", "", name, ""]
+        write_plan(lines)
+        print(f"已添加阶段：{name}")
+        return
+    if sub == "done":
+        if len(argv) < 2:
+            sys.exit("用法：phase done P2")
+        key = " ".join(argv[1:]).strip()
+        if not span:
+            sys.exit("PLAN.md 没有「阶段拆解」段落。")
+        start, end = span
+        hit = 0
+        for i in range(start + 1, end):
+            if lines[i].strip().startswith("- [ ]") and key in lines[i]:
+                lines[i] = lines[i].replace("- [ ]", "- [x]", 1)
+                hit += 1
+        if not hit:
+            sys.exit(f"没有未完成阶段匹配「{key}」。")
+        write_plan(lines)
+        print(f"已标记完成：{key}")
+        return
+    sys.exit("用法：phase [list|add <名称>|done <名称>]")
+
+
+def cmd_digest(argv):
+    if not os.path.exists(state_path()):
+        sys.exit(f"未找到 {state_path()}：先 init。")
+    print(plan_digest(load_state()))
+
+
 
 
 def auto_relay_prompt(state, last_sid):
@@ -272,6 +503,12 @@ def cmd_handoff(argv):
     )
     if auto:
         tail += auto_relay_notice(state)
+    n_findings = count_session_findings(state, s["n"])
+    if n_findings:
+        tail += (
+            f"\n提示：本会话在 .relay/findings.md 记了 {n_findings} 条发现——"
+            "确认关键项已摘录进 HANDOFF 的「关键决策与死路」。"
+        )
     print(f"交接已登记：会话 #{s['n']}（{s['session_id']}）→ {rel}\n\n{tail}")
 
 
@@ -346,6 +583,12 @@ def relay_briefing(state, reason, auto_wake=False):
         )
     else:
         tail = "\n计划刚初始化：读 .relay/PLAN.md，把目标与里程碑填实后从当前焦点开始。"
+    phases = open_phases(3)
+    if phases:
+        tail += "\n未完成阶段：" + "；".join(clip(p, 40) for p in phases)
+    recent = findings_lines()[-2:]
+    if recent:
+        tail += "\n最近发现：" + "；".join(clip(finding_body(line), 60) for line in recent)
     escape = (
         f"\n若本会话与该计划无关：运行 {script} skip，Stop 钩子即不再提醒。"
     )
@@ -428,7 +671,8 @@ def plan_focus_hint():
     picks = [
         (line[2:] if line.startswith("- ") else line)
         for line in lines
-        if line.startswith("- 当前里程碑") or line.startswith("- 下一步精确动作")
+        if (line.startswith("- 当前里程碑") or line.startswith("- 下一步精确动作"))
+        and "<" not in line
     ]
     return ("（" + "；".join(picks) + "）") if picks else ""
 
@@ -483,6 +727,144 @@ def hook_stop():
 
 # --------------------------------------------------------------------------- #
 
+def hook_user_prompt():
+    """每轮提交时的轻量重锚。计划未变且未到刷新轮次就静默，避免每轮灌 context。"""
+    if not os.path.exists(state_path()):
+        out_json({})
+        return
+    try:
+        state = load_state()
+    except Exception:
+        out_json({})
+        return
+    if state.get("status") != "active":
+        out_json({})
+        return
+    digest = plan_digest(state)
+    h = hashlib.sha1(digest.encode("utf-8")).hexdigest()[:12]
+    memo = state.get("inject") or {}
+    rounds = int(memo.get("rounds", 0))
+    if memo.get("hash") == h and rounds < INJECT_REFRESH_ROUNDS:
+        state["inject"] = {"hash": h, "rounds": rounds + 1, "at": now_iso()}
+        save_state(state)
+        out_json({})
+        return
+    state["inject"] = {"hash": h, "rounds": 0, "at": now_iso()}
+    save_state(state)
+    out_json(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": digest,
+            }
+        }
+    )
+
+
+def hook_compact():
+    """压缩前后强重锚：清掉注入去重记忆，逼迫下一轮重新注入。"""
+    stdin = read_stdin_json()
+    if not os.path.exists(state_path()):
+        out_json({})
+        return
+    try:
+        state = load_state()
+    except Exception:
+        out_json({})
+        return
+    if state.get("status") != "active":
+        out_json({})
+        return
+    register_session(state, current_session_id(stdin))
+    state["inject"] = {}
+    save_state(state)
+    out_json(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreCompact",
+                "additionalContext": relay_briefing(state, "compact"),
+            }
+        }
+    )
+
+
+def hook_tool(event_name):
+    """工具前后：默认静默（零开销）；RELAY_WRITE_GUARD=1 时按写操作计数催落盘。"""
+    if event_name != "post-tool" or os.environ.get("RELAY_WRITE_GUARD") != "1":
+        out_json({})
+        return
+    if not os.path.exists(state_path()):
+        out_json({})
+        return
+    stdin = read_stdin_json()
+    tool = (stdin.get("tool_name") or stdin.get("toolName") or "").lower()
+    if tool not in ("write", "edit", "multiedit", "apply_patch", "str_replace"):
+        out_json({})
+        return
+    try:
+        state = load_state()
+    except Exception:
+        out_json({})
+        return
+    guard = state.get("write_guard") or {"count": 0}
+    guard["count"] = int(guard.get("count", 0)) + 1
+    state["write_guard"] = guard
+    save_state(state)
+    if guard["count"] % 3 != 0:
+        out_json({})
+        return
+    out_json(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": '【接力·落盘】已连续改了几轮文件：把关键发现/结论追加进 .relay/findings.md（relay.py note "…"），阶段完成就 phase done。',
+            }
+        }
+    )
+
+
+HOOK_EVENTS = {
+    "sessionstart": "session-start",
+    "startup": "session-start",
+    "resume": "session-start",
+    "start": "session-start",
+    "userpromptsubmit": "user-prompt",
+    "userprompt": "user-prompt",
+    "prompt": "user-prompt",
+    "precompact": "compact",
+    "compact": "compact",
+    "stop": "stop",
+    "pretooluse": "pre-tool",
+    "pretool": "pre-tool",
+    "posttooluse": "post-tool",
+    "posttool": "post-tool",
+}
+
+
+def cmd_hook(argv):
+    """统一钩子入口：relay.py hook <event>；宿主事件名大小写/连字符不敏感。"""
+    raw = argv[0] if argv else ""
+    key = raw.lower().replace("-", "").replace("_", "").replace(".", "")
+    ev = HOOK_EVENTS.get(key)
+    if not ev:
+        sys.exit(
+            "用法：hook <session-start|stop|user-prompt|compact|pre-tool|post-tool>"
+            f"（收到：{raw or '(空)'}）"
+        )
+    if ev == "session-start":
+        hook_session_start()
+    elif ev == "stop":
+        hook_stop()
+    elif ev == "user-prompt":
+        hook_user_prompt()
+    elif ev == "compact":
+        hook_compact()
+    else:
+        hook_tool(ev)
+
+
+# --------------------------------------------------------------------------- #
+
 def main():
     argv = sys.argv[1:]
     if not argv:
@@ -496,13 +878,19 @@ def main():
         "init": cmd_init,
         "status": cmd_status,
         "milestone": cmd_milestone,
+        "note": cmd_note,
+        "finding": cmd_note,
+        "phase": cmd_phase,
+        "digest": cmd_digest,
         "handoff": cmd_handoff,
         "skip": cmd_skip,
         "next": cmd_next,
         "auto": cmd_auto,
         "complete": cmd_complete,
     }
-    if cmd == "hook-session-start":
+    if cmd == "hook":
+        cmd_hook(rest)
+    elif cmd == "hook-session-start":
         hook_session_start()
     elif cmd == "hook-stop":
         hook_stop()

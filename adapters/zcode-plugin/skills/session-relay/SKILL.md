@@ -11,21 +11,40 @@ description: 多会话接力协议：为跨多个会话的长任务提供计划�
 
 ```
 .relay/
-  PLAN.md                 计划层真相源：目标、里程碑+验收、当前焦点、决策与死路
+  PLAN.md                 计划层真相源：目标、里程碑+验收、当前焦点、阶段拆解、决策与死路
+  findings.md             证据层：append-only 的发现/错误/命令输出摘要（磁盘工作记忆）
   state.json              机读会话账本（由 relay.py 维护，勿手改除非关 strict_stop）
   journal/HANDOFF-NNN.md  每会话一篇的交接文档，编号递增，最新为准
 ```
 
 ## 会话节拍（协议核心，四拍）
 
-1. **开场**：SessionStart 钩子已自动注入接力简报（计划名、当前里程碑、上一会话交接）。若未见注入且项目有 `.relay/`，主动读 `state.json` 与最新 HANDOFF。
-2. **工作中**：每完成一个里程碑、做出关键决策、或走入死路，**立即**更新 PLAN.md（勾选、追加「决策与死路」），不要攒到会话末尾。完成一个里程碑后**不要停下等待指示**——读下一里程碑继续推进；只有上下文将满或整个计划完成才收尾。
+1. **开场**：SessionStart 钩子已自动注入接力简报（计划名、当前里程碑、上一会话交接、未完成阶段）。若未见注入且项目有 `.relay/`，主动读 `state.json` 与最新 HANDOFF。
+2. **工作中**：每完成一个阶段/里程碑、做出关键决策、走入死路或解决一个错误，**立即**落盘——阶段勾 `phase done`、发现追加 `note "…"`、里程碑勾 PLAN.md；不要攒到会话末尾。完成一个里程碑后**不要停下等待指示**——读下一里程碑继续推进；只有上下文将满或整个计划完成才收尾。
 3. **收尾（交接三步，必做）**：
    1. 更新 `.relay/PLAN.md`：勾里程碑、刷新「当前焦点/下一步精确动作」；
    2. 写 `.relay/journal/HANDOFF-NNN.md`（编号 = 上一会话 +1；模板见下；**写入前先用 git status/diff 或重跑关键命令验证，禁止凭记忆写结论**）；
    3. 登记：`python3 <relay.py> handoff`（脚本领路径见「脚本速查」）。
    - strict_stop 开启时，不登记就结束会话会被 Stop 钩子拦回执行这三步。
 4. **接力**：新会话开场注入简报后，读最新 HANDOFF → 调 `ReadSessionContext(strategy="handoff", sessionId="<上一会话id>")` 拉取上一会话上下文 → 用不超过三行向用户汇报「上次到哪、本次做什么、第一个动作」→ 直接开干，**不重新调查已定事项**。
+
+## 磁盘工作记忆（防上下文丢失，与节拍 2 配套）
+
+上下文窗口 = 内存（易失、有限），文件系统 = 磁盘（持久、无限）。**任何值得复用的东西立刻写盘**，不指望它活到会话结束。
+
+| 内容 | 落到哪 | 命令 |
+|---|---|---|
+| 发现、结论、错误与解法、命令输出摘要 | `.relay/findings.md`（append-only） | `python3 <relay.py> note "内容（带证据：文件:行号）"` |
+| 里程碑内部的细粒度步骤 | `PLAN.md` 的「阶段拆解」 | `phase add "P2 名字"` / `phase done P2` / `phase list` |
+| 会话流水与测试结果 | `journal/HANDOFF-NNN.md` | `handoff` 登记时提示本会话 findings 条数 |
+
+三条纪律：
+
+1. **两步落盘**：每完成 2 次探索/检索（读文件、跑命令、查文档），就把关键发现追加一条 `note`。多模态/长输出尤其如此——它们是丢失最快的信息。
+2. **错误必记**：踩过的坑、失败的尝试、为什么放弃，全部进 findings 或 PLAN 的「决策与死路」，防止下一个会话重蹈覆辙。
+3. **决策前先读**：做重要取舍前先读 `PLAN.md` 的当前焦点与阶段，让目标回到注意力窗口里，再决定。
+
+注入节流：`UserPromptSubmit` 钩子只在**计划内容变化**时注入锚点（里程碑/阶段/最近发现），未变化时静默，每 5 轮强制重锚一次——不要靠"每轮复述计划"维持记忆。
 
 ## 上下文阈值规则（何时主动切会话）
 
@@ -76,6 +95,9 @@ description: 多会话接力协议：为跨多个会话的长任务提供计划�
 ```bash
 SR=$(find ~/.zcode/cli/plugins/cache -path "*session-relay*/scripts/relay.py" 2>/dev/null | sort | tail -1)
 python3 "$SR" init|status|next|handoff|skip|milestone M2|complete
+python3 "$SR" note "发现（带证据）"        # 追加 findings
+python3 "$SR" phase add|done|list         # 维护阶段拆解
+python3 "$SR" digest                      # 打印轻量锚点（无钩子宿主可用）
 ```
 
 - `init` 初始化计划（`/relay init` 同效）；`skip` 声明本会话与计划无关；

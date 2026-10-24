@@ -8,10 +8,28 @@
             "command": "python3",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
-              "hook-session-start"
+              "hook",
+              "session-start"
             ],
             "timeoutMs": 10000,
             "statusMessage": "会话接力：检查项目接力状态"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "process",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "hook",
+              "user-prompt"
+            ],
+            "timeoutMs": 8000,
+            "statusMessage": "会话接力：锚定当前计划"
           }
         ]
       }
@@ -24,7 +42,8 @@
             "command": "python3",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
-              "hook-stop"
+              "hook",
+              "stop"
             ],
             "timeoutMs": 10000,
             "statusMessage": "会话接力：检查交接文档"

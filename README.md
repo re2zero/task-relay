@@ -3,6 +3,8 @@
 为「调查/需求之后需要多步、多会话推进」的长项目补上缺失的三件套：**计划 + 协议 + 接力**。
 上下文将满时不被动压缩失真，而是主动落盘交接、开新会话无损续作。宿主中立，多适配器分发。
 
+磁盘是工作记忆：计划（`PLAN.md`）定方向、证据（`findings.md`）记事实、交接（`HANDOFF-NNN.md`）给下一个会话——三层各有粒度，缺一层就会在压缩时失真。
+
 ![结构](docs/structure.svg)
 
 > 架构：`core/`（协议规范源）→ `adapters/`（各宿主薄适配）→ `.relay/`（项目内数据契约）。
@@ -10,14 +12,14 @@
 
 ## 宿主支持矩阵
 
-| 宿主 | 适配器 | 开场注入 | 收尾拦截 | 接力命令 | 无头链 | 状态 |
-|---|---|---|---|---|---|---|
-| ZCode | `adapters/zcode-plugin` | ✅ SessionStart（含 compact） | ✅ Stop | ✅ /relay | ✅ zcode.cjs -p | ✅ 已验证 |
-| Claude Code | `adapters/claude-code-plugin` | ✅（同形钩子） | ✅ | ✅ | ✅ claude -p | ⚠️ 未实测 |
-| pi / omp | `adapters/universal` | —（AGENTS.md 自律） | — | — | custom 模板 | ⚠️ 片段可用 |
-| BitFun | `adapters/bitfun` | ✅ SessionStart | ✅ Stop | —（说「接力」） | ✅ exec --auto | ⚠️ 未实测 |
+| 宿主 | 适配器 | 开场注入 | 提示锚点 | 收尾拦截 | 接力命令 | 无头链 | 状态 |
+|---|---|---|---|---|---|---|---|
+| ZCode | `adapters/zcode-plugin` | ✅ SessionStart（含 compact） | ✅ UserPromptSubmit（节流） | ✅ Stop | ✅ /relay | ✅ zcode.cjs -p | ✅ 已验证 |
+| BitFun | `adapters/bitfun` | ✅ SessionStart | ✅ UserPromptSubmit（节流） | ✅ Stop | —（说「接力」） | ✅ exec --auto | ⚠️ 钩子已装，未实机验证 |
+| Claude Code | `adapters/claude-code-plugin` | ✅（同形钩子） | ✅ UserPromptSubmit | ✅ Stop + PreCompact | ✅ | ✅ claude -p | ⚠️ 未实测 |
+| pi / omp | `adapters/pi-extension` | 🟡 session_start → context 前置 | 🟡 input → context 前置 | 🟡 turn_end 提示（无 block） | ✅ registerCommand | custom 模板 | ⚠️ 未实测 |
 
-> pi 有 TypeScript 扩展系统、omp（Oh My Pi）是 pi 分支、BitFun 读 AGENTS.md——三家都具备做完整适配的条件，欢迎按 [docs/ADAPTERS.md](docs/ADAPTERS.md) 贡献。
+> 所有适配器共用同一个入口 `relay.py hook <event>`，只做事件名映射与输出包装；协议逻辑不复制。任意其它宿主走 `adapters/universal`（AGENTS.md 自律 + `relay.py digest` 手动锚点）。贡献方式见 [docs/ADAPTERS.md](docs/ADAPTERS.md)。
 
 ## 快速开始
 
@@ -59,8 +61,10 @@ RELAY_AGENT=custom RELAY_AGENT_CMD='<宿主CLI> -p "{prompt}"' bash <仓库>/cor
 core/                  规范源：relay.py（账本+钩子，纯 python3）、relay-chain.sh
 adapters/zcode-plugin/        ZCode 插件（本地市场清单在仓库根 marketplace.json）
 adapters/claude-code-plugin/  Claude Code 插件（未实测）
+adapters/bitfun/              BitFun 用户级 hooks 安装器
+adapters/pi-extension/        pi / omp 扩展式适配（relay.ts）
 adapters/universal/           AGENTS.md 片段 + 脚本副本
-docs/ADAPTERS.md       适配指南
+docs/ADAPTERS.md       适配指南（事件归一表、各宿主事实与坑）
 tools/sync-core.sh     core → adapters 同步（--check 防漂移）
 ```
 
