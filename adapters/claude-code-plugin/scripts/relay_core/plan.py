@@ -65,8 +65,8 @@ def plan_lines():
 
 
 def write_plan(lines):
-    with open(os.path.join(st.relay_dir(), "PLAN.md"), "w", encoding="utf-8") as f:
-        f.write("\n".join(lines).rstrip("\n") + "\n")
+    st.atomic_write(os.path.join(st.relay_dir(), "PLAN.md"),
+                    "\n".join(lines).rstrip("\n") + "\n")
 
 
 def section_span(lines, title_keyword):
@@ -178,13 +178,22 @@ def load_plan():
 
 def save_plan(doc):
     doc["updated"] = st.now_iso()
-    path = plan_json_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
+    st.atomic_write(plan_json_path(),
+                    json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+
+
+def update_plan(fn):
+    """锁内执行 load → fn(doc) → save（doc 非 None 时），返回 fn 结果。
+
+    所有对 plan.json 的读改写都必须走这里；裸 load+save 在多会话/多 lane
+    并发下会互相覆盖（丢更新）或撞唯一 tmp（FileNotFoundError）。
+    """
+    with st.plan_lock():
+        doc = load_plan()
+        result = fn(doc)
+        if doc is not None:
+            save_plan(doc)
+        return result
 
 
 def new_plan_doc(project):
@@ -292,6 +301,26 @@ def claim_task(task, holder):
     task["claimed_by"] = holder
     task["claimed_at"] = st.now_iso()
     task["updated"] = st.now_iso()
+
+
+def try_claim(task_key, holder, lease_minutes=60, force=False):
+    """CAS 认领：仅在锁内检查并落账，多会话/多 lane 并发认领同一任务只有一个成功。
+
+    返回 (ok, info)：成功 info=任务标题；失败 info=当前持有人（force 可抢占新鲜租约）。
+    """
+    def fn(doc):
+        if doc is None:
+            return False, "（未找到 plan.json 任务账本）"
+        t = find_task(doc, task_key)
+        if not t:
+            return False, f"（没有匹配的任务：{task_key}）"
+        if (not force and t.get("status") == "doing"
+                and t.get("claimed_by") and t["claimed_by"] != holder
+                and _lease_valid(t, lease_minutes)):
+            return False, t["claimed_by"]
+        claim_task(t, holder)
+        return True, t["title"]
+    return update_plan(fn)
 
 
 def run_verify(task, cwd, timeout=MAX_VERIFY_TIMEOUT):

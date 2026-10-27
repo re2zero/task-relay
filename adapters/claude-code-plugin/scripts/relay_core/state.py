@@ -36,20 +36,32 @@ def load_state():
         return json.load(f)
 
 
+def atomic_write(path, text):
+    """唯一临时文件 + os.replace：并发写者不再共用 .tmp 互相搬走对方的文件。"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def save_state(state):
-    """原子写（临时文件 + os.replace），并发钩子下不会留下半截 JSON。"""
+    """原子写，配合 state_lock 的互斥，并发钩子下不会留下半截 JSON。"""
     state["updated"] = now_iso()
-    tmp = state_path() + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.replace(tmp, state_path())
+    atomic_write(state_path(), json.dumps(state, ensure_ascii=False, indent=2) + "\n")
 
 
 @contextlib.contextmanager
-def state_lock():
-    """账本读改写互斥（钩子可能并发）；无 fcntl 的平台退化为无锁。"""
-    path = state_path() + ".lock"
+def file_lock(name):
+    """账本侧通用互斥（state/plan/chain 各一把）；无 fcntl 的平台退化为无锁。"""
+    path = os.path.join(relay_dir(), name)
     try:
         import fcntl
     except ImportError:
@@ -65,6 +77,14 @@ def state_lock():
         f.close()
 
 
+def state_lock():
+    return file_lock("state.json.lock")
+
+
+def plan_lock():
+    return file_lock("plan.json.lock")
+
+
 def update_state(fn):
     """加锁执行 load → fn(state) → save，返回 fn 结果。"""
     with state_lock():
@@ -72,10 +92,6 @@ def update_state(fn):
         result = fn(state)
         save_state(state)
         return result
-
-
-def current_session_id_env():
-    return os.environ.get("CLAUDE_SESSION_ID") or os.environ.get("ZCODE_SESSION_ID")
 
 
 def find_session(state, sid):
@@ -120,3 +136,7 @@ def session_no(state, sid=None):
     if active:
         return active[-1]["n"]
     return len(state.get("sessions", [])) + 1
+
+
+def current_session_id_env():
+    return os.environ.get("CLAUDE_SESSION_ID") or os.environ.get("ZCODE_SESSION_ID")

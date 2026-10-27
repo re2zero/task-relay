@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.6.0 — 2026-10-24
+## 0.7.0 — 2026-10-27
+
+- **接力换道：无头链成为主通道（实证驱动）**。2026-10-27 于 ZCode 0.17.0 实证：自动化开出的会话无权再排程（"already belongs to a scheduled task"）、自动化触发的提示词会 queue 回仍开着的属主会话而不开新会话、子 agent/无头环境拿不到 Cron 工具、CronCreate 契约禁止 prompt 再排程——cron 自续链封死。ZCode profile 的 `schedule_mode` 改为 `headless`：交接登记后自动拉起 `nohup … run --max 8` 无人值守链（真实新进程新会话，钩子实测在无头会话正常触发）；cron 文案降级为「单跳辅助」并如实告知限制；删除「交接后再次排程下一轮」的死路指引。缺省能力表 `schedule_mode` 收紧为 `manual`（保守缺省）。
+- **账本并发加固（P0）**：`plan.json`/`state.json` 全部读改写走 fcntl 锁 + 唯一临时文件（原固定名 `.tmp` 并发下互相 `os.replace` 搬走对方文件 → FileNotFoundError；无锁认领 → 丢更新，6 进程实测 4 个同时「成功」）。新增 `task claim` **CAS 认领**：租约内被他人持有即拒绝并报持有人，`--force` 显式抢占；`next-task`、`run` 结算、handoff/skip/auto/milestone/complete 全部入锁。
+- **并行执行（P2）**：`run --lanes N`（≤8）每轮同时派 N 个无头会话各认领一个任务，互斥由 CAS 租约保证；文件域冲突需在规划期用 `--depends` 表达。新增 `.relay/chain.lock` **链锁**防双链（重复拉起 rc=4）；子会话注入 `RELAY_HEADLESS=1`，简报按无头能力降级（无 ToolSearch/跨会话读取，只走交接文件）。
+- **测试**：新增 `tests/test_concurrency.py`（CAS 拒绝/强制抢占/6 进程并发唯一赢家/链锁/双 lane 同轮分发）；黄金样本按新文案重生成（43 份）。
+
+## 0.6.0 — 2026-10-24 — 2026-10-24
 
 - **分层重构（Port / Adapter）**：core 拆为 `relay_core/` 包——`contract`（规范事件 ×6、规范响应 ×3：inject/block/none）+ `profiles`（每宿主一个 Profile：normalize 入站归一 / render 出站渲染）+ `capabilities`（能力表）。宿主知识（stdin 字段嗅探、输出 JSON 形状、脚本指路）全部移出内核；缺省 generic profile 与 0.x 行为**逐字节一致**（`tests/golden/` 黄金回放锁定，`tests/test_replay.py` 守护）。
 - **「开新会话贴接力提示词」成为一等能力**（`schedule_mode`：cron-tool / headless / manual）：ZCode = CronCreate 排程 + 无头 `-p`；Claude Code / BitFun = 无头 CLI；pi / omp 未确认降级手动。交接后的【自动接力】指引与 Stop 断链防护文案按宿主能力分流——不再对没有调度器的宿主硬念 CronCreate。

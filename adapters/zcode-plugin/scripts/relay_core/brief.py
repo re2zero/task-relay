@@ -14,11 +14,18 @@ from .capabilities import schedule_mode
 from .profiles import FALLBACK_HINT
 
 
+def _read_tool(caps):
+    """跨会话读取工具名；无头会话没有 ToolSearch（工具面收窄），只走交接文件。"""
+    if os.environ.get("RELAY_HEADLESS") == "1":
+        return None
+    return (caps or {}).get("cross_session_read", "ReadSessionContext")
+
+
 def relay_briefing(state, reason, auto_wake=False, caps=None, hint=None):
     """生成注入给模型的接力上下文（SessionStart / next 共用）。"""
     script = hint or FALLBACK_HINT
     last = st.last_done_session(state)
-    read_tool = (caps or {}).get("cross_session_read", "ReadSessionContext")
+    read_tool = _read_tool(caps)
     if reason == "compact":
         return (
             "【会话接力】本会话刚经历上下文压缩。"
@@ -60,8 +67,8 @@ def relay_briefing(state, reason, auto_wake=False, caps=None, hint=None):
 
 
 def auto_relay_prompt(state, last_sid, caps=None):
-    """自动排程任务里跑的接力提示词（CronCreate prompt / 无头会话提示词全文）。"""
-    read_tool = (caps or {}).get("cross_session_read", "ReadSessionContext")
+    """接力提示词全文（排程/拉链时贴给新会话的正文）。"""
+    read_tool = _read_tool(caps)
     parts = [
         "自动接力（session-relay）：本项目 .relay/ 计划进行中。",
         "1) 读 .relay/state.json 与 .relay/journal/ 最新 HANDOFF-*.md；若上一会话交接未登记，先按 session-relay 技能补交接三步；",
@@ -75,33 +82,41 @@ def auto_relay_prompt(state, last_sid, caps=None):
             parts.append("2) 读上一会话交接文档，从「下一步精确动作」直接续作；")
     parts += [
         "3) 用不超过三行向用户汇报接力点（上次到哪/本次做什么/第一个动作），随即继续推进当前里程碑；",
-        "4) 完成里程碑或上下文将满时按协议交接；若 state.json 的 auto_relay 开启且计划未完，交接登记后再次排程下一轮自动接力；",
-        "5) 计划完成：把 state.json 的 status 置为 done，不再排程。",
+        "4) 完成里程碑或上下文将满时按协议交接，登记后即可结束——续作由接力链驱动方接管（本会话不要再调用 CronCreate/排程工具）；",
+        "5) 计划完成：把 state.json 的 status 置为 done，链自动停止。",
     ]
     return " ".join(parts)
 
 
+_CHAIN_CMD = "nohup python3 {script} run --max 8 >> .relay/chain.log 2>&1 &"
+
+
 def auto_relay_notice(state, caps=None, hint=None):
-    """handoff 登记后的【自动接力】指引——按宿主「开新会话贴提示词」的能力分流。"""
+    """handoff 登记后的【自动接力】指引——按宿主「开新会话贴提示词」的能力分流。
+
+    实证基线（2026-10-27，ZCode 0.17.0）：cron 自续链被平台封死（自动化所开
+    会话无权再排程、子 agent/无头环境拿不到调度器工具），headless 链是主通道。
+    """
     last = st.last_done_session(state)
     delay = state.get("auto_relay_delay", 2)
     script = hint or FALLBACK_HINT
     prompt = auto_relay_prompt(state, last.get("session_id") if last else None, caps)
     mode = schedule_mode(caps)
-    if mode == "cron-tool":
-        return (
-            "\n【自动接力】auto_relay 已开启且计划未完成——现在就调用 CronCreate 排一次性延时任务，不要等用户指示：\n"
-            f"  delayMinutes: {delay}，recurring: false，maxRuns: 1\n"
-            "  title: 会话接力·自动续作\n"
-            f"  prompt: {prompt}\n"
-            f"排程成功后告知用户：约 {delay} 分钟后自动开新会话接力，本会话可以关闭；若排程失败或宿主不支持调度器，退回请用户开新会话说「接力」。"
-        )
     if mode == "headless":
         return (
-            "\n【自动接力】auto_relay 已开启且计划未完成。本宿主可无头开新会话贴接力提示词——"
-            f"运行 `python3 {script} run --once`（或 core/relay-chain.sh），用下面的提示词开无头会话续作：\n"
-            f"  {prompt}\n"
-            "无法运行时退回手动路径：请用户开新会话说「接力」。"
+            "\n【自动接力】auto_relay 已开启且计划未完成——现在就在项目根拉起无人值守接力链，不要等用户指示：\n"
+            f"  {_CHAIN_CMD.format(script=script)}\n"
+            "链会逐轮开无头会话认领任务推进直到完成或熔断。拉起成功后告知用户：接力链已启动（日志 .relay/chain.log），本会话可以关闭；"
+            "无法运行后台进程时，退回请用户开新会话说「接力」。"
+        )
+    if mode == "cron-tool":
+        return (
+            "\n【自动接力】auto_relay 已开启且计划未完成。宿主调度器只能辅助一跳（自动化开出的会话无权再排程），"
+            "优先用无头链续作：\n"
+            f"  {_CHAIN_CMD.format(script=script)}\n"
+            f"无头链不可用时才调 CronCreate 排单次唤醒：delayMinutes: {delay}，recurring: false（相对延时不带 maxRuns），\n"
+            f"  title: 会话接力·自动续作\n  prompt: {prompt}\n"
+            "并告知用户：新会话无法再自排程，届时需人工说「接力」或运行 run 续链。"
         )
     return (
         "\n【自动接力】auto_relay 已开启且计划未完成，但本宿主暂无可编程的开新会话通道——"
@@ -114,17 +129,18 @@ def broken_chain_text(state, caps=None, hint=None):
     """Stop 断链防护文案：交接已登记但续作未启动，按宿主能力给出补救动作。"""
     if os.environ.get("RELAY_NO_AUTO") == "1":
         return "【会话接力】交接已登记；接力续作由无人值守执行器（run 循环）负责，本会话可以直接结束。"
-    delay = state.get("auto_relay_delay", 2)
     script = hint or FALLBACK_HINT
     mode = schedule_mode(caps)
-    if mode == "cron-tool":
-        return (
-            "【会话接力】交接已登记，但自动接力尚未排程。请立即按 handoff 输出的【自动接力】指引调用 CronCreate"
-            f"（delayMinutes={delay}，recurring: false，maxRuns: 1，prompt 用该指引给出的全文），排程成功后即可结束本会话。"
-        )
     if mode == "headless":
         return (
-            f"【会话接力】交接已登记，但接力续作尚未启动。请运行 `python3 {script} run --once` 开无头会话续作；"
-            "无法运行时告知用户开新会话说「接力」。"
+            "【会话接力】交接已登记，但接力链尚未启动。请在项目根立即运行：\n"
+            f"  {_CHAIN_CMD.format(script=script)}\n"
+            "拉起后即可结束本会话；无法运行时告知用户开新会话说「接力」。"
+        )
+    if mode == "cron-tool":
+        return (
+            "【会话接力】交接已登记，但接力续作尚未启动。优先运行 `python3 "
+            f"{script} run --once` 开无头会话续作；或按 handoff 输出的【自动接力】指引排一次 CronCreate"
+            "（注意：自动化开出的会话无权再排程，只能辅助一跳）。无法排程时告知用户开新会话说「接力」。"
         )
     return "【会话接力】交接已登记，但本宿主无可编程排程——请告知用户开新会话说「接力」续作。"

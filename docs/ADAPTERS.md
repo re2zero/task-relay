@@ -86,8 +86,8 @@ adapters/bitfun/                    # BitFun：install.sh 用 --profile-file 指
 - 钩子 stdin 有 `session_id`；输出严格 JSON（多键即校验失败）：`{"hookSpecificOutput":{"hookEventName":...,"additionalContext":...}}`；Stop 严格模式用 `{"decision":"block","reason":...}` 请求续跑，**上限 3 次**。
 - 变量：插件钩子注入 `${CLAUDE_PLUGIN_ROOT}`/`${ZCODE_PLUGIN_ROOT}`、`${CLAUDE_PROJECT_DIR}`、`${CLAUDE_SESSION_ID}`。
 - 配置文件钩子默认关闭（`hooks.enabled:true` 才生效）；插件钩子存在时 runner 自动启用——"钩子不触发"最常见的假因。
-- 无头：`node /opt/ZCode/resources/glm/zcode.cjs -p <prompt> --cwd <dir>`；会话落 `~/.zcode/cli/db/db.sqlite`。
-- **开新会话贴提示词**：`cron-tool`——宿主原生调度器 CronCreate（一次性延时任务），交接登记后由模型排下一轮；无头通道兜底。
+- 无头：`node /opt/ZCode/resources/glm/zcode.cjs -p <prompt> --cwd <dir>`（`-p` 默认 yolo 权限）；会话落 `~/.zcode/cli/db/db.sqlite`。**无头会话实测触发插件钩子**（SessionStart 正常登记账本）；无头环境无 ToolSearch（deferred 工具不可加载），跨会话读取不可用，接力只走交接文件。
+- **开新会话贴提示词**：主通道 `headless`（无头链，`run` 驱动）。**cron-tool 已降级为单跳辅助**——2026-10-27 于 0.17.0 实证：①自动化触发的 prompt 若属主会话仍开着会以 `delivery=queue` 塞回属主会话，不开新会话（`db.sqlite` `session_input` 实录）；②自动化开出的会话再调 CronCreate 被拒 "already belongs to a scheduled task"；③子 agent 与无头环境拿不到 Cron 工具；④CronCreate 工具契约明文禁止 prompt 再排程。cron 自续链不可行，一次排程最多开出一个新会话。
 - 清单：`.zcode-plugin/plugin.json`；本地市场：根级 `marketplace.json`。
 
 ### Claude Code（未实测）

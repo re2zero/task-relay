@@ -73,7 +73,7 @@ def hook_stop(pl, caps, hint):
         "a) 上下文仍充裕 → 直接继续推进上面的「下一步精确动作」，不要停下等待指示；\n"
         "b) 上下文将满、或本轮工作需要收束 → 执行交接三步（更新 PLAN.md → 写 .relay/journal/HANDOFF-0"
         + str(s.get("n", 0) + 1).zfill(2)
-        + ".md → " + hint + " handoff），登记后按【自动接力】指引排程，即可结束。\n"
+        + ".md → " + hint + " handoff），登记后按【自动接力】指引续链，即可结束。\n"
         "若本会话与计划无关：运行 " + hint + " skip。"
     )
     return _stop_emit(strict, caps, msg)

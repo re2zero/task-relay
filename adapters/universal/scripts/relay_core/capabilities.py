@@ -6,17 +6,19 @@
 一份能力表 + 一个 Profile，内核零改动。
 """
 
-# 缺省能力 = claude/zcode 同形钩子（0.x 时代被硬编码进内核的那套假设）。
+# 缺省能力 = 保守缺省（0.x 时代被硬编码进内核的那套钩子假设）。
 # 「开新会话贴接力提示词」是一等能力（schedule_mode）：
-#   cron-tool —— 宿主有调度器类工具（如 ZCode CronCreate），由模型排程；
-#   headless  —— 无头 CLI 可带提示词开新会话（headless_cmd 模板）；
+#   headless  —— 无头 CLI 可带提示词开新会话（headless_cmd 模板）；接力主通道
+#   cron-tool —— 宿主有调度器类工具（如 ZCode CronCreate），仅可单跳辅助：
+#                实证（2026-10-27，ZCode 0.17.0）自动化开出的会话无权再排程，
+#                子 agent/无头环境拿不到调度器工具——cron 自续链不可行；
 #   manual    —— 没有可编程通道，只能请用户手动开新会话。
 DEFAULTS = {
     "inject": "context",      # context=hookSpecificOutput 注入 / prepend=前置消息 / none
     "block": True,            # Stop 可 decision:block 拦回续跑
     "block_limit": 3,         # 宿主续跑拦截上限
     "precompact": True,       # 有独立 PreCompact 事件
-    "schedule_mode": "cron-tool",
+    "schedule_mode": "manual",
     "headless_cmd": None,     # 无头命令模板，占位符 {prompt} {cwd}
     "cross_session_read": "ReadSessionContext",  # 跨会话上下文工具；None=无
     "session_id": "stdin+env",

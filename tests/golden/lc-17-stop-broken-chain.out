@@ -1,1 +1,1 @@
-{"decision": "block", "reason": "【会话接力】交接已登记，但自动接力尚未排程。请立即按 handoff 输出的【自动接力】指引调用 CronCreate（delayMinutes=2，recurring: false，maxRuns: 1，prompt 用该指引给出的全文），排程成功后即可结束本会话。"}
+{"decision": "block", "reason": "【会话接力】交接已登记，但本宿主无可编程排程——请告知用户开新会话说「接力」续作。"}

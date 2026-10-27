@@ -2,9 +2,6 @@
 
 收尾前确认 PLAN.md 的「当前焦点/下一步精确动作」已是最新——那是新会话的第一入口。
 新会话里说「接力」或运行 /relay next 即可续作。
-【自动接力】auto_relay 已开启且计划未完成——现在就调用 CronCreate 排一次性延时任务，不要等用户指示：
-  delayMinutes: 2，recurring: false，maxRuns: 1
-  title: 会话接力·自动续作
-  prompt: 自动接力（session-relay）：本项目 .relay/ 计划进行中。 1) 读 .relay/state.json 与 .relay/journal/ 最新 HANDOFF-*.md；若上一会话交接未登记，先按 session-relay 技能补交接三步； 2) 调 ReadSessionContext(strategy="handoff", sessionId="sB") 拉取上一会话上下文； 3) 用不超过三行向用户汇报接力点（上次到哪/本次做什么/第一个动作），随即继续推进当前里程碑； 4) 完成里程碑或上下文将满时按协议交接；若 state.json 的 auto_relay 开启且计划未完，交接登记后再次排程下一轮自动接力； 5) 计划完成：把 state.json 的 status 置为 done，不再排程。
-排程成功后告知用户：约 2 分钟后自动开新会话接力，本会话可以关闭；若排程失败或宿主不支持调度器，退回请用户开新会话说「接力」。
+【自动接力】auto_relay 已开启且计划未完成，但本宿主暂无可编程的开新会话通道——请用户开新会话说「接力」续作；或用任意无头 CLI 执行下面的提示词：
+  自动接力（session-relay）：本项目 .relay/ 计划进行中。 1) 读 .relay/state.json 与 .relay/journal/ 最新 HANDOFF-*.md；若上一会话交接未登记，先按 session-relay 技能补交接三步； 2) 调 ReadSessionContext(strategy="handoff", sessionId="sB") 拉取上一会话上下文； 3) 用不超过三行向用户汇报接力点（上次到哪/本次做什么/第一个动作），随即继续推进当前里程碑； 4) 完成里程碑或上下文将满时按协议交接，登记后即可结束——续作由接力链驱动方接管（本会话不要再调用 CronCreate/排程工具）； 5) 计划完成：把 state.json 的 status 置为 done，链自动停止。
 提示：本会话在 .relay/findings.md 记了 1 条发现——确认关键项已摘录进 HANDOFF 的「关键决策与死路」。

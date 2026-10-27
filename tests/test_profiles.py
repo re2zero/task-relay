@@ -51,7 +51,7 @@ class CapabilityTests(unittest.TestCase):
     def test_defaults(self):
         caps = capabilities.merge()
         self.assertTrue(caps["block"])
-        self.assertEqual(caps["schedule_mode"], "cron-tool")
+        self.assertEqual(caps["schedule_mode"], "manual")  # 缺省保守：无可编程排程
 
     def test_merge_overrides(self):
         caps = capabilities.merge({"block": False, "inject": "prepend"})
@@ -69,7 +69,7 @@ class LoadProfileTests(unittest.TestCase):
                         "PROFILE = Profile(overrides={'block': False, 'inject': 'none'})\n")
             p = profiles.load_profile("dummy", profile_file=path)
             self.assertFalse(p.capabilities["block"])
-            self.assertEqual(p.capabilities["schedule_mode"], "cron-tool")  # 未覆盖继承
+            self.assertEqual(p.capabilities["schedule_mode"], "manual")  # 未覆盖继承
 
     def test_missing_profile(self):
         with self.assertRaises(SystemExit):
@@ -94,7 +94,7 @@ class AdapterProfileTests(unittest.TestCase):
     def test_zcode(self):
         p = self._load("zcode")
         self.assertFalse(p.capabilities["precompact"])
-        self.assertEqual(p.capabilities["schedule_mode"], "cron-tool")
+        self.assertEqual(p.capabilities["schedule_mode"], "headless")  # cron 自续链已实证封死，主通道换无头链
         self.assertIn("{prompt}", p.capabilities["headless_cmd"])
 
     def test_claude(self):

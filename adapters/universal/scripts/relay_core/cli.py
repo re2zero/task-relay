@@ -85,9 +85,18 @@ def cmd_status(argv, ctx=None):
 def cmd_milestone(argv, ctx=None):
     if not argv:
         sys.exit("用法：milestone M2")
-    state = st.load_state()
-    state["current_milestone"] = argv[0]
-    st.save_state(state)
+
+    def _set(state):
+        state["current_milestone"] = argv[0]
+        doc = plan.load_plan()
+        if doc:
+            m = plan.milestone_of(doc, argv[0])
+            if m and m.get("status") != "done":
+                m["status"] = "active"
+                plan.save_plan(doc)
+        return state
+
+    st.update_state(_set)
     # 同步 PLAN.md 的「当前焦点」，避免账本与计划层漂移
     lines = plan.plan_lines()
     for i, line in enumerate(lines):
@@ -95,12 +104,6 @@ def cmd_milestone(argv, ctx=None):
             lines[i] = f"- 当前里程碑：{argv[0]}"
             plan.write_plan(lines)
             break
-    doc = plan.load_plan()
-    if doc:
-        m = plan.milestone_of(doc, argv[0])
-        if m and m.get("status") != "done":
-            m["status"] = "active"
-            plan.save_plan(doc)
     print(f"当前里程碑 → {argv[0]}")
 
 
@@ -156,25 +159,31 @@ def cmd_task(argv, ctx=None):
         if not pos:
             sys.exit('用法：task add "任务标题" [--m M2] [--verify "命令"] [--depends T1,T2]')
         title = " ".join(pos)
-        doc = plan.load_plan() or plan.new_plan_doc(
-            state.get("project") or os.path.basename(st.project_root()))
-        mid = flags.get("milestone") or state.get("current_milestone")
-        if mid:
-            plan.ensure_milestone(doc, mid)
-        task = plan.add_task(doc, title, milestone=mid,
-                             verify=flags.get("verify"), depends=flags.get("depends"))
-        plan.save_plan(doc)
-        plan.render_plan_md(doc, state)
+
+        def _add(doc):
+            if doc is None:
+                doc = plan.new_plan_doc(
+                    state.get("project") or os.path.basename(st.project_root()))
+            mid = flags.get("milestone") or state.get("current_milestone")
+            if mid:
+                plan.ensure_milestone(doc, mid)
+            task = plan.add_task(doc, title, milestone=mid,
+                                 verify=flags.get("verify"), depends=flags.get("depends"))
+            plan.render_plan_md(doc, state)
+            plan.save_plan(doc)
+            return task, mid
+
+        with st.plan_lock():
+            task, mid = _add(plan.load_plan())
         v = task["verify"]["cmd"] or "手动（完成后附证据再 task done）"
         print(f"已添加任务：{task['id']} {title}（里程碑 {mid}）\n验收：{v}\n开始前领取：python3 {hint} task claim {task['id']}")
         return
 
-    doc = plan.load_plan()
-    if doc is None:
-        sys.exit(f"未找到 {plan.plan_json_path()}：先 task add 或 migrate 生成任务账本。")
-
     if sub == "list":
         flt = rest[0] if rest else "open"
+        doc = plan.load_plan()
+        if doc is None:
+            sys.exit(f"未找到 {plan.plan_json_path()}：先 task add 或 migrate 生成任务账本。")
         lines = []
         for t in doc.get("tasks", []):
             if flt == "open" and t["status"] == "done":
@@ -185,93 +194,111 @@ def cmd_task(argv, ctx=None):
             extra = f"，依赖 {','.join(t['depends'])}" if t.get("depends") else ""
             if t["verify"]["type"] == "shell" and t["verify"].get("cmd"):
                 extra += f"，验收 `{t['verify']['cmd']}`"
+            holder = f"，持有人 {t['claimed_by']}" if t.get("claimed_by") else ""
             lines.append(
-                f"- [{mark}] {t['id']} {t['title']}（{t.get('milestone') or '-'}，{t['status']}{extra}）")
+                f"- [{mark}] {t['id']} {t['title']}（{t.get('milestone') or '-'}，{t['status']}{extra}{holder}）")
         print("\n".join(lines) if lines else "（无任务）")
         return
 
     pos, _ = _parse_flags(rest)
     if not pos:
         sys.exit(f"用法：task {sub} <T#>")
-    t = plan.find_task(doc, pos[0])
-    if not t:
-        sys.exit(f"没有匹配的任务：{pos[0]}")
+    if sub not in ("done", "blocked", "todo", "claim", "verify"):
+        sys.exit(TASK_USAGE)
+    key = pos[0]
 
+    if sub == "claim":
+        holder = " ".join(x for x in pos[1:] if x != "--force").strip() \
+            or st.current_session_id_env() or "runner"
+        ok, info = plan.try_claim(key, holder, force="--force" in pos[1:])
+        if not ok:
+            sys.exit(f"{key} 认领被拒：正被「{info}」持有（租约内，防多会话重复执行）。"
+                     f"确认对方已死/要强制抢占：task claim {key} --force")
+        print(f"{key} 已认领（{holder}）：{info}。完成后 task verify {key}，手动验收则 task done {key}。")
+        return
+
+    with st.plan_lock():
+        doc = plan.load_plan()
+        if doc is None:
+            sys.exit(f"未找到 {plan.plan_json_path()}：先 task add 或 migrate 生成任务账本。")
+        t = plan.find_task(doc, key)
+        if not t:
+            sys.exit(f"没有匹配的任务：{key}")
+
+        if sub == "done":
+            t["status"] = "done"
+            t["claimed_by"] = None
+            t["claimed_at"] = None
+            _maybe_milestone_done(doc, t)
+            plan.save_plan(doc)
+            plan.render_plan_md(doc, state)
+        elif sub == "blocked":
+            reason = " ".join(pos[1:]).strip()
+            t["status"] = "blocked"
+            if reason:
+                t["result"] = {"reason": reason}
+            plan.save_plan(doc)
+            plan.render_plan_md(doc, state)
+        elif sub == "todo":
+            t["status"] = "todo"
+            t["claimed_by"] = None
+            t["claimed_at"] = None
+            plan.save_plan(doc)
+            plan.render_plan_md(doc, state)
+        elif sub == "verify":
+            passed, detail = plan.run_verify(t, st.project_root())
+            if passed is None:
+                sys.exit(f"{t['id']} 是手动验收：完成后附证据并 task done {t['id']}。")
+            t["attempts"] = int(t.get("attempts", 0)) + 1
+            t["status"] = "done" if passed else "failed"
+            t["claimed_by"] = None
+            t["claimed_at"] = None
+            if passed:
+                _maybe_milestone_done(doc, t)
+            plan.save_plan(doc)
+            plan.render_plan_md(doc, state)
     if sub == "done":
-        t["status"] = "done"
-        t["claimed_by"] = None
-        t["claimed_at"] = None
-        _maybe_milestone_done(doc, t)
-        plan.save_plan(doc)
-        plan.render_plan_md(doc, state)
         print(f"{t['id']} 已完成：{t['title']}")
     elif sub == "blocked":
         reason = " ".join(pos[1:]).strip()
-        t["status"] = "blocked"
-        if reason:
-            t["result"] = {"reason": reason}
-        plan.save_plan(doc)
-        plan.render_plan_md(doc, state)
         print(f"{t['id']} 已标记受阻{'：' + reason if reason else ''}")
     elif sub == "todo":
-        t["status"] = "todo"
-        t["claimed_by"] = None
-        t["claimed_at"] = None
-        plan.save_plan(doc)
-        plan.render_plan_md(doc, state)
         print(f"{t['id']} 已重开为 todo")
-    elif sub == "claim":
-        holder = " ".join(pos[1:]).strip() or st.current_session_id_env() or "runner"
-        plan.claim_task(t, holder)
-        plan.save_plan(doc)
-        print(f"{t['id']} 已认领（{holder}）：{t['title']}。完成后 task verify {t['id']}，手动验收则 task done {t['id']}。")
     elif sub == "verify":
-        passed, detail = plan.run_verify(t, st.project_root())
-        if passed is None:
-            sys.exit(f"{t['id']} 是手动验收：完成后附证据并 task done {t['id']}。")
-        t["attempts"] = int(t.get("attempts", 0)) + 1
-        t["status"] = "done" if passed else "failed"
-        t["claimed_by"] = None
-        t["claimed_at"] = None
-        if passed:
-            _maybe_milestone_done(doc, t)
-        plan.save_plan(doc)
-        plan.render_plan_md(doc, state)
-        print(f"{t['id']} 验收{'通过，已置 done' if passed else '失败，已置 failed'}。\n输出尾部：{detail}")
-    else:
-        sys.exit(TASK_USAGE)
+        print(f"{t['id']} 验收{'通过，已置 done' if t['status'] == 'done' else '失败，已置 failed'}。\n输出尾部：{detail}")
 
 
 def cmd_next_task(argv, ctx=None):
     state = st.load_state()
     hint = _hint(ctx)
-    doc = plan.load_plan()
-    if not doc or not doc.get("tasks"):
-        print("任务账本为空：用 task add 建任务，或按 PLAN.md「当前焦点」直接推进。")
-        return
-    plan.release_stale_claims(doc)
-    t = plan.next_actionable(doc)
-    if not t:
-        blocked = [f"{x['id']}（{x['status']}）" for x in doc["tasks"]
-                   if x["status"] in ("blocked", "failed")]
-        if not blocked:
-            print("全部任务已完成：核对验收后运行 relay.py complete 收尾。")
-        else:
-            print("暂无可执行任务（依赖未满足或租约占用中）。受阻：" + "；".join(blocked))
+    with st.plan_lock():
+        doc = plan.load_plan()
+        if not doc or not doc.get("tasks"):
+            print("任务账本为空：用 task add 建任务，或按 PLAN.md「当前焦点」直接推进。")
+            return
+        plan.release_stale_claims(doc)
+        t = plan.next_actionable(doc)
+        if not t:
+            blocked = [f"{x['id']}（{x['status']}）" for x in doc["tasks"]
+                       if x["status"] in ("blocked", "failed")]
+            if not blocked:
+                print("全部任务已完成：核对验收后运行 relay.py complete 收尾。")
+            else:
+                print("暂无可执行任务（依赖未满足或租约占用中）。受阻：" + "；".join(blocked))
+            plan.save_plan(doc)
+            return
+        lines = [f"【接力·下一任务】{t['id']} {t['title']}（里程碑 {t.get('milestone') or '-'}，{t['status']}）"]
+        deps = t.get("depends") or []
+        if deps:
+            lines.append("依赖已就绪：" + "、".join(deps))
+        v = t.get("verify") or {}
+        lines.append("验收：" + (v.get("cmd") if v.get("type") == "shell" and v.get("cmd")
+                                else "手动（完成后附证据再 task done）"))
+        focus = plan.plan_focus_items().get("下一步精确动作", "")
+        if focus and "<" not in focus:
+            lines.append(f"PLAN 下一步精确动作：{focus}")
+        lines.append(f"领取：python3 {hint} task claim {t['id']}；完成即 task verify {t['id']}（手动验收 task done {t['id']}）。")
         plan.save_plan(doc)
-        return
-    lines = [f"【接力·下一任务】{t['id']} {t['title']}（里程碑 {t.get('milestone') or '-'}，{t['status']}）"]
-    deps = t.get("depends") or []
-    if deps:
-        lines.append("依赖已就绪：" + "、".join(deps))
-    v = t.get("verify") or {}
-    lines.append("验收：" + (v.get("cmd") if v.get("type") == "shell" and v.get("cmd")
-                            else "手动（完成后附证据再 task done）"))
-    focus = plan.plan_focus_items().get("下一步精确动作", "")
-    if focus and "<" not in focus:
-        lines.append(f"PLAN 下一步精确动作：{focus}")
-    lines.append(f"领取：python3 {hint} task claim {t['id']}；完成即 task verify {t['id']}（手动验收 task done {t['id']}）。")
-    plan.save_plan(doc)
     print("\n".join(lines))
 
 
@@ -365,7 +392,6 @@ def cmd_digest(argv, ctx=None):
 
 
 def cmd_handoff(argv, ctx=None):
-    state = st.load_state()
     path = argv[0] if argv else latest_handoff_file()
     resolved = path
     if resolved and not os.path.isabs(resolved):
@@ -373,15 +399,19 @@ def cmd_handoff(argv, ctx=None):
     if not resolved or not os.path.exists(resolved):
         sys.exit(f"交接文档不存在：{path or '(journal/ 下没有 HANDOFF-*.md)'}\n先用编辑工具写好交接文档，再来登记。")
     rel = os.path.relpath(resolved, st.project_root())
-    s = st.register_session(state, st.current_session_id_env())
-    s["handoff"] = rel
-    s["ended"] = st.now_iso()
-    s["status"] = "done"
-    no_auto = os.environ.get("RELAY_NO_AUTO") == "1"
-    auto = state.get("status") == "active" and state.get("auto_relay", True) and not no_auto
-    if auto:
-        state["pending_auto_relay"] = True
-    st.save_state(state)
+
+    def _reg(state):
+        s = st.register_session(state, st.current_session_id_env())
+        s["handoff"] = rel
+        s["ended"] = st.now_iso()
+        s["status"] = "done"
+        no_auto = os.environ.get("RELAY_NO_AUTO") == "1"
+        auto = state.get("status") == "active" and state.get("auto_relay", True) and not no_auto
+        if auto:
+            state["pending_auto_relay"] = True
+        return s, auto, state
+
+    s, auto, state = st.update_state(_reg)
     tail = (
         "收尾前确认 PLAN.md 的「当前焦点/下一步精确动作」已是最新——那是新会话的第一入口。\n"
         "新会话里说「接力」或运行 /relay next 即可续作。"
@@ -398,34 +428,40 @@ def cmd_handoff(argv, ctx=None):
 
 
 def cmd_skip(argv, ctx=None):
-    state = st.load_state()
-    s = st.register_session(state, st.current_session_id_env())
-    s["status"] = "skipped"
-    st.save_state(state)
+    def _reg(state):
+        s = st.register_session(state, st.current_session_id_env())
+        s["status"] = "skipped"
+        return s
+    s = st.update_state(_reg)
     print(f"会话 #{s['n']} 已标记为 skipped，Stop 钩子不再提醒交接。")
 
 
 def cmd_auto(argv, ctx=None):
-    state = st.load_state()
-    sub = argv[0] if argv else "show"
-    if sub == "on":
-        state["auto_relay"] = True
-    elif sub == "off":
-        state["auto_relay"] = False
-    elif sub == "delay":
-        if len(argv) < 2 or not argv[1].isdigit() or int(argv[1]) < 1:
-            sys.exit("用法：auto delay <分钟数≥1>（给用户关闭旧会话留出时间）")
-        state["auto_relay_delay"] = int(argv[1])
-    elif sub != "show":
-        sys.exit("用法：auto [on|off|delay N]")
-    st.save_state(state)
+    def _set(state):
+        sub = argv[0] if argv else "show"
+        if sub == "on":
+            state["auto_relay"] = True
+        elif sub == "off":
+            state["auto_relay"] = False
+        elif sub == "delay":
+            if len(argv) < 2 or not argv[1].isdigit() or int(argv[1]) < 1:
+                sys.exit("用法：auto delay <分钟数≥1>（给用户关闭旧会话留出时间）")
+            state["auto_relay_delay"] = int(argv[1])
+        elif sub != "show":
+            sys.exit("用法：auto [on|off|delay N]")
+        return state
+
+    state = st.update_state(_set)
     mode = "开启" if state.get("auto_relay") else "关闭"
     caps = _caps(ctx)
-    sm = schedule_mode(caps) if caps else "cron-tool"
+    sm = schedule_mode(caps) if caps else "manual"
     if sm == "cron-tool":
-        how = ("开启时每次交接登记后，模型会自动用宿主调度器（CronCreate 一次性延时任务）开新会话续作，直到计划完成。")
+        how = ("开启时每次交接登记后，模型可用宿主调度器排一次性任务开新会话续作——"
+               "注意宿主限制：自动化开出的会话无权再排程，只能辅助一跳；"
+               "无人值守续链请用 run（无头会话逐轮推进）。")
     elif sm == "headless":
-        how = (f"开启时每次交接登记后，可运行 `python3 {_hint(ctx)} run --once`（或 core/relay-chain.sh）无头开新会话续作，直到计划完成。")
+        how = ("开启时每次交接登记后，模型自动拉起无人值守接力链（nohup … run）："
+               "无头会话逐轮认领任务推进，直到计划完成或熔断。")
     else:
         how = "开启时交接登记后会提示开新会话接力；本宿主无可编程排程，需人工开新会话。"
     print(
@@ -436,15 +472,16 @@ def cmd_auto(argv, ctx=None):
 
 
 def cmd_complete(argv, ctx=None):
-    state = st.load_state()
-    state["status"] = "done"
-    state["pending_auto_relay"] = False
-    st.save_state(state)
-    for s in state["sessions"]:
-        if s.get("status") == "active":
-            s["status"] = "done"
-            s["ended"] = s.get("ended") or st.now_iso()
-    st.save_state(state)
+    def _set(state):
+        state["status"] = "done"
+        state["pending_auto_relay"] = False
+        for s in state["sessions"]:
+            if s.get("status") == "active":
+                s["status"] = "done"
+                s["ended"] = s.get("ended") or st.now_iso()
+        return state
+
+    st.update_state(_set)
     print("""计划已置为 done。
 若使用无人值守链式会话（relay-chain.sh），请同时在 .relay/PLAN.md 顶部写入：<!-- RELAY:EXIT -->""")
 

@@ -67,19 +67,27 @@ python3 <relay.py> task done|blocked|todo T1
 
 `handoff` 登记的输出**含「【自动接力】」时**，按其中给出的通道续链，不要等用户指示。通道由宿主能力决定：
 
-- **ZCode（cron-tool）**：立即调用 **CronCreate**——`delayMinutes` 用输出提示值（默认 2）、`recurring: false`、`maxRuns: 1`、title「会话接力·自动续作」、prompt 一字不差用输出里给出的全文（内含上一会话 sessionId，供新会话调 ReadSessionContext 接上上下文）。排程成功后告知用户：约 N 分钟后自动开新会话接力，本会话可以关闭。
-- **无调度器的宿主（headless）**：按指引运行 `python3 <relay.py> run --once` 无头开新会话续作。
+- **ZCode（headless 主通道）**：立即在项目根拉起无人值守接力链——`nohup python3 <relay.py> run --max 8 >> .relay/chain.log 2>&1 &`。链逐轮开**无头会话**（真实新进程、真新会话，钩子照常注入）认领任务推进，直到完成或熔断。拉起成功后告知用户：接力链已启动（日志 `.relay/chain.log`），本会话可以关闭；无法运行后台进程时退回请用户开新会话说「接力」。
+- **不要用 CronCreate 自续链**（实证 2026-10-27，ZCode 0.17.0）：自动化开出的会话无权再排程（"already belongs to a scheduled task"），子 agent 与无头会话环境里没有调度器工具，工具契约也禁止 prompt 再排程——cron 最多「人工会话排程一次 → 自动化开一个新会话」的**单跳辅助**；确需使用按 handoff 输出的 cron 分支指引排单次唤醒，并告知用户新会话无法再自排程。
 - **皆无（manual）**：按指引请用户开新会话说「接力」。
-- **防重**：仅当 handoff 输出含【自动接力】才行动——防重位由脚本维护（handoff 置位、新会话开场自动清除），不要凭记忆重复排程；跑在无人值守 `run` 循环里时（环境有 RELAY_NO_AUTO=1）不要自行排程，链条归 runner。
+- **防重**：仅当 handoff 输出含【自动接力】才行动——防重位由脚本维护（handoff 置位、新会话开场自动清除），不要凭记忆重复排程/拉链；runner 链有 `.relay/chain.lock` 链锁，重复拉起立即退出（rc=4）。跑在无人值守 `run` 循环里时（环境有 RELAY_NO_AUTO=1）不要自行排程，链条归 runner。
 - 计划完成（status=done）后不再续链；用户可用 `/relay auto off` 关闭、`/relay auto delay N` 调整间隔。
 
 ## 无人值守执行闭环
 
 ```bash
 python3 <relay.py> run --max 8        # 认领→开无头会话执行→轮后验收→下一轮
+python3 <relay.py> run --max 8 --lanes 3   # 并行：每轮最多 3 个无头会话各认领一个任务
 ```
 
-退出条件：任务账本全部 done / PLAN.md 顶部 `<!-- RELAY:EXIT -->` / state.json done / 最大轮数 / 连续 3 轮任务账本无变化（熔断）。逐轮日志 `.relay/runs.jsonl`。`relay-chain.sh` 是它的兼容入口。
+退出条件：任务账本全部 done / PLAN.md 顶部 `<!-- RELAY:EXIT -->` / state.json done / 最大轮数 / 连续 3 轮任务账本无变化（熔断）。逐轮日志 `.relay/runs.jsonl`，链日志 `.relay/chain.log`。`relay-chain.sh` 是它的兼容入口。
+
+## 并行执行纪律（--lanes N）
+
+- 任务互斥由账本租约 CAS 保证：并发认领同一任务只有一个成功，被拒方收到持有人提示；`task claim T1 --force` 可强制抢占（仅确认对方已死时用）。
+- **文件域冲突要在规划期用 depends 表达**——会改同一批文件的任务必须串成依赖链；lanes 适合多模块/互不相交的任务。
+- 无头会话没有 ToolSearch/跨会话读取工具（RELAY_HEADLESS=1 已注入），接力只走交接文件（HANDOFF/PLAN/findings），简报已按此降级。
+- 重资源任务（如 cargo 全量编译）注意并行 lane 的磁盘/CPU 叠加，必要时收窄 lanes。
 
 ## HANDOFF 模板
 
