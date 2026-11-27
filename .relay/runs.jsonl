@@ -1,0 +1,7 @@
+{"round": 1, "ts": "2026-11-27T23:47:51+08:00", "agent": "zcode", "task": "T1", "exit": 0, "secs": 1495.1}
+{"round": 1, "ts": "2026-11-27T23:47:51+08:00", "agent": "zcode", "task": "T4", "exit": 0, "secs": 1495.1}
+{"round": 2, "ts": "2026-11-27T23:56:54+08:00", "agent": "zcode", "task": "T3", "exit": 0, "secs": 543.6}
+{"round": 3, "ts": "2026-11-28T00:11:20+08:00", "agent": "zcode", "task": "T5", "exit": 0, "secs": 866.4}
+{"round": 3, "ts": "2026-11-28T00:11:20+08:00", "agent": "zcode", "task": "T6", "exit": 0, "secs": 866.4}
+{"round": 4, "ts": "2026-11-28T00:21:31+08:00", "agent": "zcode", "task": "T9", "exit": 0, "secs": 610.2}
+{"round": 5, "ts": "2026-11-28T00:33:51+08:00", "agent": "zcode", "task": "T10", "exit": 0, "secs": 740.2}

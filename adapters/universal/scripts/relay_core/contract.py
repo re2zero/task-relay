@@ -5,9 +5,10 @@
 「宿主事件名/payload/输出形状 ↔ 规范类型」的双向翻译。详见 docs/ADAPTERS.md。
 """
 
-# 六个规范事件
+# 七个规范事件
 CANONICAL_EVENTS = (
     "session-start", "user-prompt", "compact", "stop", "pre-tool", "post-tool",
+    "permission",
 )
 
 # 宿主事件名别名 → 规范事件（大小写/连字符/下划线/点号不敏感）
@@ -26,11 +27,14 @@ HOOK_EVENTS = {
     "pretool": "pre-tool",
     "posttooluse": "post-tool",
     "posttool": "post-tool",
+    "permissionrequest": "permission",
+    "permission": "permission",
 }
 
-# 规范响应：inject=注入上下文 / block=请求续跑拦回 / none=静默
+# 规范响应：inject=注入上下文 / block=请求续跑拦回 / deny=权限闸拒绝 / none=静默
 RESP_INJECT = "inject"
 RESP_BLOCK = "block"
+RESP_DENY = "deny"
 RESP_NONE = "none"
 
 
@@ -40,6 +44,10 @@ def inject(text):
 
 def block(reason):
     return {"action": RESP_BLOCK, "reason": reason}
+
+
+def deny(reason):
+    return {"action": RESP_DENY, "reason": reason}
 
 
 def silent():

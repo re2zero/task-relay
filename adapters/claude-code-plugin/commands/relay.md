@@ -1,6 +1,6 @@
 ---
-description: 会话接力控制台：init 初始化 / next 接力续作 / status 状态 / task 任务账本 / next-task 下一任务 / handoff 登记交接 / skip 跳过本会话 / migrate 生成任务账本 / run 无人值守 / milestone 设里程碑 / complete 完成
-argument-hint: "[init|next|status|task|next-task|handoff|skip|migrate|run|milestone M2|complete]"
+description: 会话接力控制台：init 初始化 / new 变更包与门禁 / approve 放行门1|门2 / archive 归档 / board 看板 / next 接力续作 / status 状态 / task 任务账本 / next-task 下一任务 / handoff 登记交接 / skip 跳过本会话 / migrate 生成任务账本 / run 无人值守 / watchdog 监护人 / milestone 设里程碑 / complete 完成
+argument-hint: "[init|new \"目标\" [--name x]|approve proposal|plan|archive|board|next|status|task|next-task|handoff|skip|migrate|run|milestone M2|complete]"
 ---
 
 # 会话接力 /relay
@@ -15,14 +15,19 @@ echo "$SR"
 按 `$ARGUMENTS` 的第一个词分发（无参数等同 `status`）：
 
 - **init**：运行 `python3 "$SR" init <项目名>`；随后把生成的 `.relay/PLAN.md` 模板与用户确认：填实目标、里程碑（M1..Mn，每项带可检验验收标准）、当前焦点；再把里程碑落成任务：`python3 "$SR" task add "…" --verify "可执行验收命令"`（给不出验收命令就手动验收）。若用户描述了需求，直接代填再请其确认。
+- **new**：运行 `python3 "$SR" new "<目标>" [--name 变更包名]`，建立 `.relay/spec/<plan>/` 三件套（proposal/design/tasks）与 `CONSTITUTION.md`，阶段 clarify、双门 pending；把输出的澄清问题清单转给用户/逐条作答。已有进行中账本时必须 `--force`（先提示弃用风险）。
+- **approve**：运行 `python3 "$SR" approve proposal|plan`（**必须由用户人工放行，不得代跑**）；proposal=门1（clarify→design），plan=门2（design/plan→execute，先跑 `task lint` 且零 error、账本非空）。无人值守会话内脚本会拒绝。
+- **archive**：全任务 done 后运行 `python3 "$SR" archive`，把 PLAN/账本/宪法/变更包/交接归档到 `.relay/archive/<date>-<plan>/`。
+- **board**：运行 `python3 "$SR" board`，渲染 `.relay/board.md` 与内联 CSS 的 `.relay/board.html`（同一份账本投影：任务进度/门禁/最近轮次/审计/告警/心跳）；结算、门禁与阶段变化会自动刷新，把两条路径告知用户即可。
 - **next**（接力入口）：运行 `python3 "$SR" next` 获取简报 → 读简报指到的最新 `HANDOFF-*.md` 全文，从「下一步精确动作」续作 → 向用户用不超过三行汇报「上次到哪、本次做什么、第一个动作」→ 有任务账本先 `python3 "$SR" next-task` 领任务并 `task claim`，直接开干，不重新调查已定事项。
-- **task**：`python3 "$SR" task <add|list|done|blocked|todo|claim|verify> …`（用法见技能「任务账本」节），把结果简报给用户。
+- **task**：`python3 "$SR" task <add|list|lint|done|blocked|todo|claim|verify> …`；`add` 支持 `--verify/--depends/--deliver/--cleanup`，`lint` 是门2 前的规划期静态检查（依赖环/未知依赖/交付路径交集/粒度）。用法见技能「任务账本」节，把结果简报给用户。
 - **next-task**：运行 `python3 "$SR" next-task`，按输出领取（`task claim`）并直接开工。
 - **status**：运行 `python3 "$SR" status`，把账本、任务进度与当前焦点简报给用户。
 - **handoff**：确认 `.relay/journal/HANDOFF-*.md` 已按 session-relay 技能的模板写好（未写则先按交接三步补齐），再运行 `python3 "$SR" handoff` 登记。**若输出含「【自动接力】」，按其中给出的通道续链（本宿主为 headless：运行 `python3 "$SR" run --once`；不可运行则请用户开新会话说「接力」）。**
 - **skip**：运行 `python3 "$SR" skip`，告知本会话已与计划解绑。
 - **migrate**：运行 `python3 "$SR" migrate`，把旧版 PLAN.md 的里程碑/阶段转成 plan.json 任务账本，并向用户展示 `task list`。
 - **run**：运行 `python3 "$SR" run --max 8`（无人值守执行闭环），告知用户退出条件与日志位置（`.relay/runs.jsonl`）。
+- **watchdog**：`python3 "$SR" watchdog install|uninstall|status|check|reset`。install 装 systemd user timer（5min，无 systemd 打印 crontab 行）；check 是单次判据（计划未完 && 链锁空闲 && 心跳超龄 → 拉链，连续重启无进展超 `budget.max_restarts` → 写 `.relay/ALERT.md` 停手）；reset 在人工修复后清 ALERT 与重启计数。把安装结果与 ALERT 状态告知用户。
 - **milestone**：运行 `python3 "$SR" milestone <M#>`，并同步刷新 PLAN.md 的「当前焦点」。
 - **complete**：运行 `python3 "$SR" complete`，并在 `.relay/PLAN.md` 顶部写入 `<!-- RELAY:EXIT -->`（无人值守链据此停止）。
 

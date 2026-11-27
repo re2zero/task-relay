@@ -56,6 +56,45 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "process",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "--profile",
+              "zcode",
+              "hook",
+              "pre-tool"
+            ],
+            "timeoutMs": 5000,
+            "statusMessage": "会话接力：权限策略闸"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "process",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "--profile",
+              "zcode",
+              "hook",
+              "permission"
+            ],
+            "timeoutMs": 5000,
+            "statusMessage": "会话接力：权限策略闸（兜底）"
+          }
+        ]
+      }
     ]
   }
 }

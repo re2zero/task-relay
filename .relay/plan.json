@@ -1,0 +1,330 @@
+{
+  "version": 2,
+  "project": "session-relay",
+  "created": "2026-11-27T23:09:15+08:00",
+  "updated": "2026-11-28T00:36:05+08:00",
+  "milestones": [
+    {
+      "id": "M1 流水线基建",
+      "title": "",
+      "acceptance": "",
+      "status": "done"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "T1 账本 v2：schema 增量+task add 新字段+规划期 lint",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_plan_v2 -v 2>&1 | tail -3 && python3 core/relay.py task lint"
+      },
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "Ran 11 tests in 1.325s\n\nOK\n任务账本 lint：10 个任务，0 个错误，0 个警告\n未发现问题。\n"
+      },
+      "created": "2026-11-27T23:09:15+08:00",
+      "updated": "2026-11-27T23:22:55+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T1/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    },
+    {
+      "id": "T2",
+      "title": "T2 spec 变更包+constitution+门禁状态机+/relay new|approve",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T1"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_spec -v 2>&1 | tail -3"
+      },
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "Ran 10 tests in 1.693s\n\nOK\n"
+      },
+      "created": "2026-11-27T23:09:15+08:00",
+      "updated": "2026-11-27T23:39:51+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T2/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    },
+    {
+      "id": "T3",
+      "title": "T3 runner L1 加固：轮级超时+崩溃分离计数退避+心跳+预算熔断",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T1"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_runner_guard -v 2>&1 | tail -3"
+      },
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "Ran 9 tests in 4.195s\n\nOK\n"
+      },
+      "created": "2026-11-27T23:09:15+08:00",
+      "updated": "2026-11-27T23:47:51+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T3/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    },
+    {
+      "id": "T4",
+      "title": "T4 权限策略闸：PreToolUse/PermissionRequest 钩子 deny 白名单",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_guard -v 2>&1 | tail -3"
+      },
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "Ran 15 tests in 0.709s\n\nOK\n"
+      },
+      "created": "2026-11-27T23:09:15+08:00",
+      "updated": "2026-11-27T23:22:55+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T4/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    },
+    {
+      "id": "T5",
+      "title": "T5 审计轮：独立会话质量门+打回结算+audit_rounds 上限",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T1",
+        "T3"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_audit -v 2>&1 | tail -3"
+      },
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "[chain] done 尾检：T1 有 2 个裸文件（不在 deliver），人工确认归属：\n  ?? src/\n  ?? stray.bin\n"
+      },
+      "created": "2026-11-27T23:09:37+08:00",
+      "updated": "2026-11-27T23:56:54+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T5/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    },
+    {
+      "id": "T6",
+      "title": "T6 watchdog：心跳判据+休眠免疫+systemd install+ALERT",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T3"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_watchdog -v 2>&1 | tail -3"
+      },
+      "attempts": 2,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "Ran 27 tests in 2.272s\n\nOK\n"
+      },
+      "created": "2026-11-27T23:09:37+08:00",
+      "updated": "2026-11-27T23:56:54+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T6/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    },
+    {
+      "id": "T7",
+      "title": "T7 看板渲染器：board.md+board.html 双输出+结算侧刷新接线",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T1"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_board -v 2>&1 | tail -3"
+      },
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "Ran 4 tests in 0.791s\n\nOK\n"
+      },
+      "created": "2026-11-27T23:09:37+08:00",
+      "updated": "2026-11-27T23:40:02+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T7/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    },
+    {
+      "id": "T8",
+      "title": "T8 session-tool 通道：capabilities+交接/Stop 指引文案+profile 更新",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T1"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_sessiontool -v 2>&1 | tail -3 && bash tools/sync-core.sh --check"
+      },
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "Ran 9 tests in 0.184s\n\nOK\ncore 与各适配器一致\n"
+      },
+      "created": "2026-11-27T23:09:37+08:00",
+      "updated": "2026-11-27T23:40:34+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T8/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    },
+    {
+      "id": "T9",
+      "title": "T9 测试横切：新模块单测齐+golden 重生成+CI 绿",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T2",
+        "T3",
+        "T4",
+        "T5",
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest discover tests -v 2>&1 | tail -5 && bash tools/sync-core.sh --check"
+      },
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "\nOK\n[chain] done 尾检：T1 有 2 个裸文件（不在 deliver），人工确认归属：\n  ?? src/\n  ?? stray.bin\ncore 与各适配器一致\n"
+      },
+      "created": "2026-11-27T23:09:43+08:00",
+      "updated": "2026-11-28T00:11:20+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T9/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    },
+    {
+      "id": "T10",
+      "title": "T10 E2E 演练+文档：relay-lab 全链+杀链演练+权限闸演练+README/PROTOCOL 更新",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T9"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "bash tests/e2e_pipeline.sh 2>&1 | tail -5"
+      },
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "  [PASS] watchdog install dry-run 生成 timer\n  [PASS] unit 携带 PATH（node 解析）\n== [7/7] 演练完成 ==\n\nE2E 结果：35 项通过，0 失败（临时 lab 已自清理）\n"
+      },
+      "created": "2026-11-27T23:09:43+08:00",
+      "updated": "2026-11-28T00:21:31+08:00",
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T10/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0
+    }
+  ],
+  "stage": "done",
+  "gates": {
+    "proposal": "approved",
+    "plan": "approved"
+  },
+  "constitution": ".relay/CONSTITUTION.md",
+  "spec": ".relay/spec/v1-autopilot/",
+  "budget": {
+    "max_rounds": 40,
+    "max_restarts": 3
+  }
+}

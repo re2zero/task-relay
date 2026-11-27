@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased（M1 流水线基建，未发版）
+
+- **变更包与门禁（T2）**：`/relay new` 建立 `.relay/spec/<name>/`（proposal/design/tasks）+ `CONSTITUTION.md`；`approve proposal|plan` 人工放行双门，无人值守会话拒绝；`archive` 收尾归档；`stage`/`gates` 入 v2 账本。
+- **任务账本 v2（T1）**：`task add` 支持 `--deliver/--cleanup` 与多 `--depends` 累积；`task lint` 查依赖环/未知依赖/无验收/交付路径交集/粒度；`task claim` 为 CAS 租约（`--force` 抢占）；`plan.json`/`state.json` 全部锁 + 唯一临时文件。
+- **runner L1（T3）**：轮级超时杀进程组、崩溃与无进展分离计数、连续崩溃退避、每轮心跳、预算熔断（`budget.max_rounds/used_rounds`）；`--lanes` 并行认领。
+- **权限策略闸（T4）**：`PreToolUse`/`PermissionRequest` 钩子对 shell 命令确定性 deny（内置禁区不可删，项目可 `guard.extra_rules/exempt/tools` 扩展）；ZCode 严格 JSON schema 输出。
+- **审计质量门（T5）**：`audit.enabled`（缺省 false）开启后独立审计会话，首行 PASS/FAIL；FAIL 打回并注入意见，超 `audit.max_rounds`（缺省 2）→ blocked + ALERT；`relay.py audit T#` 手动重审。
+- **watchdog L2（T6）**：心跳+链锁+计划状态三判据、休眠免疫、`budget.used_restarts`/`max_restarts`、ALERT 幂等、`check/install/uninstall/status/reset`；systemd user timer（unit 自动补 node PATH）+ cron 退化打印。
+- **看板（T7）**：`board.md` + `board.html` 同源投影（任务/轮次/审计/告警），结算/门禁/watchdog 侧自动刷新。
+- **session-tool 通道（T8）**：能力表增 `session_tool`，交接/Stop 文案与 ZCode profile 按交互会话能力分流。
+- **测试横切（T9）**：新模块单测补齐（165 项）、验收命令 `bash -o pipefail` 防尾管道吞失败、worker/审计提示词改 env 注入（`$`/反引号/引号原样单 argv）、golden 重生成回放绿。
+- **E2E 与文档（T10）**：新增 `tests/e2e_pipeline.sh`（临时 relay-lab 全链 + 权限闸 + watchdog 拉链/ALERT/reset，mock agent 自清理）；README/PROTOCOL/ADAPTERS 补齐 `run` 退出码、L1/L2 配置、审计语义、权限入口（`--mode`/`/mode`，无项目级权限文件）、systemd PATH 与 cron 人工添加。
+
 ## 0.7.0 — 2026-10-27
 
 - **接力换道：无头链成为主通道（实证驱动）**。2026-10-27 于 ZCode 0.17.0 实证：自动化开出的会话无权再排程（"already belongs to a scheduled task"）、自动化触发的提示词会 queue 回仍开着的属主会话而不开新会话、子 agent/无头环境拿不到 Cron 工具、CronCreate 契约禁止 prompt 再排程——cron 自续链封死。ZCode profile 的 `schedule_mode` 改为 `headless`：交接登记后自动拉起 `nohup … run --max 8` 无人值守链（真实新进程新会话，钩子实测在无头会话正常触发）；cron 文案降级为「单跳辅助」并如实告知限制；删除「交接后再次排程下一轮」的死路指引。缺省能力表 `schedule_mode` 收紧为 `manual`（保守缺省）。

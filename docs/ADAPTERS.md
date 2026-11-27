@@ -8,7 +8,7 @@
 宿主层    钩子触发 / 命令 / 无头 CLI
 适配层    profile_<host>.py（适配器私有）+ hooks.json + 命令/技能文本
 契约层    relay_core.contract / profiles / capabilities —— 宿主知识的边界墙
-内核层    engine（六事件）/ plan（任务账本）/ runner（执行闭环）/ findings / brief / state
+内核层    engine（七事件）/ plan（任务账本）/ runner（执行闭环）/ findings / brief / state
 数据契约  被接力项目根下 .relay/（宿主无关的真相）
 ```
 
@@ -18,7 +18,7 @@
 2. `render(event, response)`：规范响应 → 宿主输出文本（None = 不打印）；
 3. `capabilities`：能力表（缺省继承 claude/zcode 同形假设）。
 
-**规范响应 ×3**：`{"action":"inject","text"}` 注入上下文 / `{"action":"block","reason"}` 请求续跑 / `{"action":"none"}` 静默。内核产出规范响应，Profile 渲染成宿主形状——缺省 generic 渲染 = claude/zcode 形（`hookSpecificOutput.additionalContext` / `decision:"block"`），与 0.x 逐字节一致（`tests/test_replay.py` 黄金回放锁定）。
+**规范响应 ×4**：`{"action":"inject","text"}` 注入上下文 / `{"action":"block","reason"}` 请求续跑 / `{"action":"deny","reason"}` 权限闸拒绝 / `{"action":"none"}` 静默。内核产出规范响应，Profile 渲染成宿主形状——缺省 generic 渲染 = claude/zcode 形（`hookSpecificOutput.additionalContext` / `decision:"block"` / `permissionDecision:"deny"`），与 0.x 逐字节一致（`tests/test_replay.py` 黄金回放锁定）。
 
 ## 能力表（内核策略的唯一宿主输入）
 
@@ -46,7 +46,7 @@
 
 ## 事件归一（所有适配器共用一个入口）
 
-宿主事件名各不相同，但语义收敛到六个规范事件。适配器只做「事件名映射 + Profile 翻译」，逻辑全在内核：
+宿主事件名各不相同，但语义收敛到七个规范事件。适配器只做「事件名映射 + Profile 翻译」，逻辑全在内核：
 
 | 规范事件 | 语义 | 内核行为 |
 |---|---|---|
@@ -54,10 +54,28 @@
 | user-prompt | 用户每次提交 | 节流注入锚点：内容未变静默，5 轮强制重锚 |
 | compact | 压缩前（宿主支持时） | 清空注入节流 + 强提醒核验落盘 |
 | stop | 会话结束 | strict_stop 且可 block → 拦回；否则注入提示；皆无 → 静默 |
-| pre-tool | 工具调用前 | 默认静默（零开销） |
+| pre-tool | 工具调用前 | 权限策略闸：`guard.decide` 命中不可逆操作 → deny（JSON 形状按宿主渲染） |
+| permission | 权限请求（兜底第二闸） | 同 pre-tool；只拦不注入 |
 | post-tool | 工具调用后 | 默认静默；`RELAY_WRITE_GUARD=1` 时每 3 次写操作催落盘 |
 
 **一个事件只允许一个 owner**：如果同时装了别的规划类插件（如 planning-with-files），必须二选一挂 `user-prompt`/`stop`，否则两套 `block` 会互相吃掉宿主的续跑配额（ZCode/BitFun 均为 3 次）。
+
+### 权限策略闸（deny 白名单）
+
+- 接线：ZCode `PreToolUse`（matcher `Bash`）+ `PermissionRequest`（兜底第二闸）；Claude Code `PreToolUse`（matcher `Bash`）。二者都进 `guard.decide`，只检查 shell 工具的 `tool_input.command`。
+- 内置禁区（CONSTITUTION 安全禁区，配置文件删不掉）：`rm -rf` 绝对路径/家目录/通配、`sudo rm`、`mkfs`、`dd if=`、`git push --force`、`git reset --hard`、`git clean -f`、直写块设备、`shutdown/reboot/poweroff/halt`。
+- 项目配置 `.relay/config.json`：`{"guard": {"extra_rules": [{"id","pattern","reason"}], "exempt": ["正则"], "tools": ["额外 shell 工具名"]}}`；缺失/损坏按空配置处理，内置禁区照常生效。
+- 输出按宿主严格 schema：`PreToolUse` 用 `hookSpecificOutput.permissionDecision=deny` + `permissionDecisionReason`；`PermissionRequest` 用 `hookSpecificOutput.decision={"behavior":"deny","message":...}`；放行时零输出。判定纯 stdlib 正则，单次 <50ms（`tests/test_guard.py` 锁定）。
+- 边界：变量拼接 / 脚本文件内部 / 嵌套 `bash -c` 的删除不在覆盖范围；本闸拦「命令文本里直接出现的不可逆操作」，不做沙箱。
+
+### 无人值守、L2 与宿主环境（宿主无关，但环境有宿主差异）
+
+- `relay.py run` 的 L1 自愈与 `watchdog` 的 L2 判据都在内核，配置见根 README 的 `.relay/config.json` 参考。适配器不复制这些逻辑，只需保证宿主无头 CLI 能被 `RELAY_AGENT_CMD` / `headless_cmd` 模板正确调用。
+- **systemd unit 的 PATH**：`watchdog install` 生成的 service 会写 `Environment=PATH=<install 时探测到的 node 目录 + 标准 PATH>`。原因：systemd user manager 的 PATH 通常不含 nvm/volta 等用户态 node，而 ZCode 预设要执行 `node zcode.cjs`。若安装时的 shell 也解析不到 node，设 `watchdog.service_path` 显式指定；装完用 `systemctl --user list-timers` 与 `journalctl --user -u <unit>` 验证，而不是只看 install 成功。
+- **cron 退化**：无 systemd（容器/WSL1）时 `watchdog install` 只打印 crontab 行，**必须人工添加**；`uninstall` 不会替你删用户 crontab。
+- **审计模型**：审计轮跟随宿主 CLI 的默认模型（不传 `--model`，也不写死模型名）；宿主换默认模型，审计随之变化。
+- **权限入口**：ZCode 没有可版本化的项目级权限配置文件；权限由 CLI `--mode` 或会话内 `/mode` 决定（无头 `-p` 缺省 yolo）。权限闸钩子是兜底，不替代宿主权限模式。若宿主对每个工具都要人工确认，无人值守链会停在授权上。
+- **演练纪律**：在临时项目里演练 watchdog/runner 时用 `RELAY_AGENT=custom` + mock 命令；否则 watchdog 拉起的子链会按宿主的无头预设起**真实**会话（会烧模型、也可能改临时目录之外的文件）。
 
 ## 目录约定
 
@@ -83,16 +101,19 @@ adapters/bitfun/                    # BitFun：install.sh 用 --profile-file 指
 
 - 钩子恰好 7 事件：`SessionStart`（matcher: startup/resume/clear/**compact**）、`UserPromptSubmit`、`PreToolUse`、`PermissionRequest`、`PostToolUse`、`PostToolUseFailure`、`Stop`。**无 PreCompact**——压缩后重锚靠 `SessionStart(compact)`。
 - 两种写法：`type:"process"` + `args[]`（不经 shell，`timeoutMs` 毫秒）与 `type:"command"` 字符串（`timeout` 秒）。**同一 handler 混用两套字段会被丢弃**。本适配器用 process 型。
-- 钩子 stdin 有 `session_id`；输出严格 JSON（多键即校验失败）：`{"hookSpecificOutput":{"hookEventName":...,"additionalContext":...}}`；Stop 严格模式用 `{"decision":"block","reason":...}` 请求续跑，**上限 3 次**。
+- 钩子 stdin 有 `session_id`、`tool_name`、`tool_input`、`permission_mode`；输出严格 JSON（多键即校验失败）：`{"hookSpecificOutput":{"hookEventName":...,"additionalContext":...}}`；Stop 严格模式用 `{"decision":"block","reason":...}` 请求续跑，**上限 3 次**；PreToolUse 权限拒绝用 `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":...}}`，PermissionRequest 用 `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":...}}}`（2026-11-27 于 4.0 bundle schema 核对）。
 - 变量：插件钩子注入 `${CLAUDE_PLUGIN_ROOT}`/`${ZCODE_PLUGIN_ROOT}`、`${CLAUDE_PROJECT_DIR}`、`${CLAUDE_SESSION_ID}`。
 - 配置文件钩子默认关闭（`hooks.enabled:true` 才生效）；插件钩子存在时 runner 自动启用——"钩子不触发"最常见的假因。
 - 无头：`node /opt/ZCode/resources/glm/zcode.cjs -p <prompt> --cwd <dir>`（`-p` 默认 yolo 权限）；会话落 `~/.zcode/cli/db/db.sqlite`。**无头会话实测触发插件钩子**（SessionStart 正常登记账本）；无头环境无 ToolSearch（deferred 工具不可加载），跨会话读取不可用，接力只走交接文件。
 - **开新会话贴提示词**：主通道 `headless`（无头链，`run` 驱动）。**cron-tool 已降级为单跳辅助**——2026-10-27 于 0.17.0 实证：①自动化触发的 prompt 若属主会话仍开着会以 `delivery=queue` 塞回属主会话，不开新会话（`db.sqlite` `session_input` 实录）；②自动化开出的会话再调 CronCreate 被拒 "already belongs to a scheduled task"；③子 agent 与无头环境拿不到 Cron 工具；④CronCreate 工具契约明文禁止 prompt 再排程。cron 自续链不可行，一次排程最多开出一个新会话。
+- **L2 定时器注意**（2026-11-28 实机演练）：ZCode 预设依赖 `node`，本机 node 在 nvm 目录（`~/.config/nvm/.../bin/node`），而 systemd user 的 PATH 不含它。`watchdog install` 现已自动把 `shutil.which("node")` 所在目录写入 unit 的 `Environment=PATH=`；装完用 `systemctl --user list-timers`、`systemctl --user status <unit>.service`、`journalctl --user -u <unit>.service` 验证实际执行，不要只看 install 输出。timer 的 `OnBootSec=2min` 在开机已久时启用会立即触发一次，演练时先把账本置为不拉链（如 `budget.max_restarts=0`）或用空账本。
+- **审计模型**：审计轮不传模型参数，跟随 ZCode CLI 默认模型（当前无头默认 deepseek-v4.1-flash）；换 CLI 默认即换审计模型。
+- **权限入口**：无项目级权限配置文件；用 CLI `--mode`（`--prompt` 缺省 yolo）或会话内 `/mode`，钩子闸只是确定性兜底。
 - 清单：`.zcode-plugin/plugin.json`；本地市场：根级 `marketplace.json`。
 
 ### Claude Code（未实测）
 
-- 事件同形且另有 `PreCompact`（增强点，已接入 `hook compact`）；钩子用 `type:"command"` 字符串 + `${CLAUDE_PLUGIN_ROOT}`，`timeout` 单位为秒；清单 `.claude-plugin/plugin.json`。
+- 事件同形且另有 `PreCompact`（增强点，已接入 `hook compact`）；钩子用 `type:"command"` 字符串 + `${CLAUDE_PLUGIN_ROOT}`，`timeout` 单位为秒；清单 `.claude-plugin/plugin.json`。权限闸已接 `PreToolUse`（matcher `Bash` → `hook pre-tool`）；Claude Code 无 PermissionRequest 事件，兜底由 PreToolUse 单闸承担。
 - 无头：`claude -p <prompt>`。**开新会话贴提示词**：`headless`——无调度器，交接后跑 `relay.py run --once` 或请用户开新会话；无 ReadSessionContext，简报不引导跨会话拉取。
 
 ### BitFun / OpenBitFun（GCWing/BitFun，已装未实机验证）

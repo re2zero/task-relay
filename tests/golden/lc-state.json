@@ -1,8 +1,8 @@
 {
   "version": 1,
   "project": "测试计划",
-  "created": "2026-10-27T23:55:25+08:00",
-  "updated": "2026-10-27T23:55:25+08:00",
+  "created": "2026-11-28T00:18:24+08:00",
+  "updated": "2026-11-28T00:18:25+08:00",
   "status": "done",
   "strict_stop": true,
   "auto_relay": false,
@@ -13,15 +13,15 @@
     {
       "n": 1,
       "session_id": "sB",
-      "started": "2026-10-27T23:55:25+08:00",
-      "ended": "2026-10-27T23:55:25+08:00",
+      "started": "2026-11-28T00:18:24+08:00",
+      "ended": "2026-11-28T00:18:25+08:00",
       "handoff": ".relay/journal/HANDOFF-01.md",
       "status": "done"
     },
     {
       "n": 2,
       "session_id": "sC",
-      "started": "2026-10-27T23:55:25+08:00",
+      "started": "2026-11-28T00:18:25+08:00",
       "ended": null,
       "handoff": null,
       "status": "skipped"
@@ -30,6 +30,6 @@
   "inject": {
     "hash": "d89e7eb93351",
     "rounds": 1,
-    "at": "2026-10-27T23:55:25+08:00"
+    "at": "2026-11-28T00:18:24+08:00"
   }
 }

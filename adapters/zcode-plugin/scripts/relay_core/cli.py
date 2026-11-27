@@ -6,12 +6,14 @@ import os
 import re
 import sys
 
-from . import brief, findings, plan
+from . import board, brief, findings, plan, spec, watchdog
 from . import state as st
 from .capabilities import schedule_mode
 
-TASK_USAGE = ('用法：task <add|list|done|blocked|todo|claim|verify> …\n'
-              '  add "标题" [--m M2] [--verify "命令"] [--depends T1,T2]')
+TASK_USAGE = ('用法：task <add|list|lint|done|blocked|todo|claim|verify> …\n'
+              '  add "标题" [--m M2] [--verify "命令"] [--depends T1,T2]'
+              ' [--deliver 路径,...] [--cleanup "命令"]\n'
+              '  lint  规划期静态检查：依赖环/未知依赖/无验收/交付路径交集/粒度')
 
 
 def _hint(ctx):
@@ -60,6 +62,85 @@ def cmd_init(argv, ctx=None):
 关闭强提醒：把 state.json 的 strict_stop 改为 false，或 {_hint(ctx)} skip。""")
 
 
+def cmd_new(argv, ctx=None):
+    """建立变更包 + 规划期账本：/relay new "<目标>" [--name x] [--force]。"""
+    name, force, pos, i = None, False, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--name" and i + 1 < len(argv):
+            name = argv[i + 1]
+            i += 2
+        elif a == "--force":
+            force = True
+            i += 1
+        else:
+            pos.append(a)
+            i += 1
+    goal = " ".join(pos).strip()
+    if not goal:
+        sys.exit('用法：new "<目标>" [--name <变更包名>] [--force]')
+    if not os.path.exists(st.state_path()):
+        cmd_init([os.path.basename(st.project_root())], ctx)
+    try:
+        info = spec.new_plan(goal, name=name, force=force)
+    except spec.SpecError as e:
+        sys.exit(str(e))
+    print(f"""变更包已建立：{info['spec']}（阶段 {info['stage']}，门1/门2 待批）
+  新建：{', '.join(info['created']) or '（无）'}""")
+    if info["kept"]:
+        print(f"  保留已有（不覆盖）：{', '.join(info['kept'])}")
+    print(f"宪法：{info['constitution']}"
+          f"{'（新建）' if info['constitution_created'] else '（沿用已有）'}")
+    print("澄清问题清单：")
+    for n, q in enumerate(spec.CLARIFY_QUESTIONS, 1):
+        print(f"  {n}. {q}")
+    print(f"下一步：逐条答完 proposal.md → python3 {_hint(ctx)} approve proposal"
+          f"（人工）→ 写 design.md + task add 建计划 → approve plan（人工）")
+    board.refresh()
+
+
+def cmd_approve(argv, ctx=None):
+    """人工放行门禁：approve proposal|plan。"""
+    if len(argv) != 1 or argv[0] not in spec.GATES:
+        sys.exit("用法：approve proposal|plan")
+    try:
+        info = spec.approve(argv[0])
+    except spec.SpecError as e:
+        sys.exit(str(e))
+    if info["gate"] == "proposal":
+        print(f"门1（proposal）已批准：阶段 {info['from']} → {info['to']}。\n"
+              "下一步：完善 design.md，用 task add 建立任务账本并跑 task lint，"
+              "再由负责人 approve plan 过门2。")
+    else:
+        print(f"门2（plan）已批准：阶段 {info['from']} → {info['to']}。\n"
+              f"可起无人值守链：python3 {_hint(ctx)} run --lanes 2")
+    board.refresh()
+
+
+def cmd_archive(argv, ctx=None):
+    """全任务 done 后归档变更包与账本。"""
+    try:
+        info = spec.archive()
+    except spec.SpecError as e:
+        sys.exit(str(e))
+    print(f"已归档 → {info['dest']}\n收录：{', '.join(info['copied'])}")
+    board.refresh()
+
+
+def cmd_board(argv, ctx=None):
+    """渲染看板：board.md + board.html（同一份账本投影）。"""
+    try:
+        md, html = board.render()
+    except OSError as e:
+        sys.exit(f"看板渲染失败：{e}")
+    print(f"看板已渲染：\n  {md}\n  {html}")
+
+
+def cmd_watchdog(argv, ctx=None):
+    """L2 监护人（check/install/uninstall/status/reset），逻辑见 watchdog.py。"""
+    return watchdog.cmd_watchdog(argv, ctx)
+
+
 def cmd_status(argv, ctx=None):
     state = st.load_state()
     lines = [
@@ -79,6 +160,10 @@ def cmd_status(argv, ctx=None):
     if doc and doc.get("tasks"):
         done = sum(1 for t in doc["tasks"] if t["status"] == "done")
         lines.append(f"任务账本：{done}/{len(doc['tasks'])} 完成（relay.py task list 查看）")
+    if doc and doc.get("stage"):
+        gates = doc.get("gates") or {}
+        lines.append(f"计划阶段：{doc['stage']}（门1 {gates.get('proposal', '-')}，"
+                     f"门2 {gates.get('plan', '-')}）")
     print("\n".join(lines))
 
 
@@ -128,6 +213,10 @@ def _maybe_milestone_done(doc, task):
         m["status"] = "done"
 
 
+def _csv(value):
+    return [x.strip() for x in value.split(",") if x.strip()]
+
+
 def _parse_flags(args):
     flags, pos, i = {}, [], 0
     while i < len(args):
@@ -139,7 +228,14 @@ def _parse_flags(args):
             flags["verify"] = args[i + 1]
             i += 2
         elif a == "--depends" and i + 1 < len(args):
-            flags["depends"] = [x.strip() for x in args[i + 1].split(",") if x.strip()]
+            # 累积而不是覆盖：0.7.0 第二个 --depends 会把第一个吃掉（T9 只挂上 T8）
+            flags.setdefault("depends", []).extend(_csv(args[i + 1]))
+            i += 2
+        elif a == "--deliver" and i + 1 < len(args):
+            flags.setdefault("deliver", []).extend(_csv(args[i + 1]))
+            i += 2
+        elif a == "--cleanup" and i + 1 < len(args):
+            flags["cleanup"] = args[i + 1]
             i += 2
         else:
             pos.append(a)
@@ -157,7 +253,8 @@ def cmd_task(argv, ctx=None):
     if sub == "add":
         pos, flags = _parse_flags(rest)
         if not pos:
-            sys.exit('用法：task add "任务标题" [--m M2] [--verify "命令"] [--depends T1,T2]')
+            sys.exit('用法：task add "任务标题" [--m M2] [--verify "命令"] '
+                     '[--depends T1,T2] [--deliver 路径,...] [--cleanup "命令"]')
         title = " ".join(pos)
 
         def _add(doc):
@@ -168,7 +265,11 @@ def cmd_task(argv, ctx=None):
             if mid:
                 plan.ensure_milestone(doc, mid)
             task = plan.add_task(doc, title, milestone=mid,
-                                 verify=flags.get("verify"), depends=flags.get("depends"))
+                                 verify=flags.get("verify"),
+                                 depends=flags.get("depends"),
+                                 deliver=flags.get("deliver"),
+                                 cleanup=flags.get("cleanup"))
+            spec.note_task_added(doc)   # design → plan（门1 已过才前移）
             plan.render_plan_md(doc, state)
             plan.save_plan(doc)
             return task, mid
@@ -176,7 +277,9 @@ def cmd_task(argv, ctx=None):
         with st.plan_lock():
             task, mid = _add(plan.load_plan())
         v = task["verify"]["cmd"] or "手动（完成后附证据再 task done）"
-        print(f"已添加任务：{task['id']} {title}（里程碑 {mid}）\n验收：{v}\n开始前领取：python3 {hint} task claim {task['id']}")
+        extra = f"\n交付：{','.join(task['deliver'])}" if task["deliver"] else ""
+        print(f"已添加任务：{task['id']} {title}（里程碑 {mid}）\n验收：{v}{extra}\n"
+              f"开始前领取：python3 {hint} task claim {task['id']}")
         return
 
     if sub == "list":
@@ -192,6 +295,8 @@ def cmd_task(argv, ctx=None):
                 continue
             mark = "x" if t["status"] == "done" else " "
             extra = f"，依赖 {','.join(t['depends'])}" if t.get("depends") else ""
+            if t.get("deliver"):
+                extra += f"，交付 {','.join(t['deliver'])}"
             if t["verify"]["type"] == "shell" and t["verify"].get("cmd"):
                 extra += f"，验收 `{t['verify']['cmd']}`"
             holder = f"，持有人 {t['claimed_by']}" if t.get("claimed_by") else ""
@@ -199,6 +304,23 @@ def cmd_task(argv, ctx=None):
                 f"- [{mark}] {t['id']} {t['title']}（{t.get('milestone') or '-'}，{t['status']}{extra}{holder}）")
         print("\n".join(lines) if lines else "（无任务）")
         return
+
+    if sub == "lint":
+        issues = plan.update_plan(
+            lambda doc: None if doc is None else plan.lint_plan(doc))
+        if issues is None:
+            sys.exit(f"未找到 {plan.plan_json_path()}：先 task add 或 migrate 生成任务账本。")
+        errors = [i for i in issues if i["level"] == "error"]
+        warns = [i for i in issues if i["level"] == "warn"]
+        doc = plan.load_plan() or {}
+        print(f"任务账本 lint：{len(doc.get('tasks', []))} 个任务，"
+              f"{len(errors)} 个错误，{len(warns)} 个警告")
+        for i in issues:
+            mark = "错误" if i["level"] == "error" else "警告"
+            print(f"- [{mark}] {i['task']}：{i['message']}")
+        if not issues:
+            print("未发现问题。")
+        return 1 if errors else 0
 
     pos, _ = _parse_flags(rest)
     if not pos:
@@ -217,6 +339,42 @@ def cmd_task(argv, ctx=None):
         print(f"{key} 已认领（{holder}）：{info}。完成后 task verify {key}，手动验收则 task done {key}。")
         return
 
+    if sub == "verify":
+        # 验收命令在锁外执行：命令本身可能回调 relay.py（如 `task lint`），
+        # 持 plan.json.lock 跑子进程会 flock 自锁死（T1 首跑踩中）。
+        doc = plan.load_plan()
+        if doc is None:
+            sys.exit(f"未找到 {plan.plan_json_path()}：先 task add 或 migrate 生成任务账本。")
+        t = plan.find_task(doc, key)
+        if not t:
+            sys.exit(f"没有匹配的任务：{key}")
+        v = t.get("verify") or {}
+        if v.get("type") != "shell" or not v.get("cmd"):
+            sys.exit(f"{t['id']} 是手动验收：完成后附证据并 task done {t['id']}。")
+        passed, detail = plan.run_verify(t, st.project_root())
+        result = t.get("result")
+
+        def _apply(doc):
+            t2 = plan.find_task(doc, key)
+            if not t2:
+                return None
+            t2["attempts"] = int(t2.get("attempts", 0)) + 1
+            t2["status"] = "done" if passed else "failed"
+            t2["claimed_by"] = None
+            t2["claimed_at"] = None
+            if result is not None:
+                t2["result"] = result
+            if passed:
+                _maybe_milestone_done(doc, t2)
+                spec.note_tasks_settled(doc)
+            plan.render_plan_md(doc, state)
+            return t2
+
+        t = plan.update_plan(_apply) or t
+        board.refresh()
+        print(f"{t['id']} 验收{'通过，已置 done' if t['status'] == 'done' else '失败，已置 failed'}。\n输出尾部：{detail}")
+        return
+
     with st.plan_lock():
         doc = plan.load_plan()
         if doc is None:
@@ -230,6 +388,7 @@ def cmd_task(argv, ctx=None):
             t["claimed_by"] = None
             t["claimed_at"] = None
             _maybe_milestone_done(doc, t)
+            spec.note_tasks_settled(doc)
             plan.save_plan(doc)
             plan.render_plan_md(doc, state)
         elif sub == "blocked":
@@ -245,18 +404,7 @@ def cmd_task(argv, ctx=None):
             t["claimed_at"] = None
             plan.save_plan(doc)
             plan.render_plan_md(doc, state)
-        elif sub == "verify":
-            passed, detail = plan.run_verify(t, st.project_root())
-            if passed is None:
-                sys.exit(f"{t['id']} 是手动验收：完成后附证据并 task done {t['id']}。")
-            t["attempts"] = int(t.get("attempts", 0)) + 1
-            t["status"] = "done" if passed else "failed"
-            t["claimed_by"] = None
-            t["claimed_at"] = None
-            if passed:
-                _maybe_milestone_done(doc, t)
-            plan.save_plan(doc)
-            plan.render_plan_md(doc, state)
+    board.refresh()
     if sub == "done":
         print(f"{t['id']} 已完成：{t['title']}")
     elif sub == "blocked":
@@ -264,8 +412,6 @@ def cmd_task(argv, ctx=None):
         print(f"{t['id']} 已标记受阻{'：' + reason if reason else ''}")
     elif sub == "todo":
         print(f"{t['id']} 已重开为 todo")
-    elif sub == "verify":
-        print(f"{t['id']} 验收{'通过，已置 done' if t['status'] == 'done' else '失败，已置 failed'}。\n输出尾部：{detail}")
 
 
 def cmd_next_task(argv, ctx=None):
@@ -482,6 +628,7 @@ def cmd_complete(argv, ctx=None):
         return state
 
     st.update_state(_set)
+    spec.complete()   # 账本阶段同步收尾（无 plan.json 时为空操作）
     print("""计划已置为 done。
 若使用无人值守链式会话（relay-chain.sh），请同时在 .relay/PLAN.md 顶部写入：<!-- RELAY:EXIT -->""")
 

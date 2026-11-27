@@ -11,10 +11,11 @@ RELAY = os.path.join(ROOT, "core", "relay.py")
 
 STRIP_ENV = ("CLAUDE_SESSION_ID", "ZCODE_SESSION_ID", "RELAY_CLI",
              "RELAY_WRITE_GUARD", "ZCODE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT",
-             "RELAY_PROFILE", "RELAY_NO_AUTO", "PROJECT_DIR", "RELAY_PROJECT_DIR")
+             "RELAY_PROFILE", "RELAY_NO_AUTO", "RELAY_HEADLESS",
+             "PROJECT_DIR", "RELAY_PROJECT_DIR")
 
 
-def run(args, cwd, stdin="", env_extra=None):
+def run(args, cwd, stdin="", env_extra=None, timeout=None):
     env = dict(os.environ)
     for k in STRIP_ENV:
         env.pop(k, None)
@@ -22,7 +23,8 @@ def run(args, cwd, stdin="", env_extra=None):
     if env_extra:
         env.update(env_extra)
     return subprocess.run([sys.executable, RELAY] + args, input=stdin, env=env,
-                          capture_output=True, text=True, cwd=ROOT)
+                          capture_output=True, text=True, cwd=ROOT,
+                          timeout=timeout)
 
 
 class TempProject:
@@ -34,8 +36,8 @@ class TempProject:
         r = run(["init", name], self.path)
         assert r.returncode == 0, r.stderr
 
-    def run(self, args, stdin="", env_extra=None):
-        return run(args, self.path, stdin, env_extra)
+    def run(self, args, stdin="", env_extra=None, timeout=None):
+        return run(args, self.path, stdin, env_extra, timeout)
 
     def write(self, rel, content):
         p = os.path.join(self.path, rel)

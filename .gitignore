@@ -2,3 +2,9 @@ __pycache__/
 *.pyc
 .DS_Store
 dist/
+
+.relay/heartbeat
+.relay/*.lock
+.relay/work/
+.relay/chain.log
+.relay/watchdog.log

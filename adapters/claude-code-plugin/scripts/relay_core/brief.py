@@ -8,7 +8,7 @@
 import os
 
 from . import findings as fd
-from . import plan
+from . import plan, sessiontool
 from . import state as st
 from .capabilities import schedule_mode
 from .profiles import FALLBACK_HINT
@@ -103,14 +103,14 @@ def auto_relay_notice(state, caps=None, hint=None):
     prompt = auto_relay_prompt(state, last.get("session_id") if last else None, caps)
     mode = schedule_mode(caps)
     if mode == "headless":
-        return (
+        text = (
             "\n【自动接力】auto_relay 已开启且计划未完成——现在就在项目根拉起无人值守接力链，不要等用户指示：\n"
             f"  {_CHAIN_CMD.format(script=script)}\n"
             "链会逐轮开无头会话认领任务推进直到完成或熔断。拉起成功后告知用户：接力链已启动（日志 .relay/chain.log），本会话可以关闭；"
             "无法运行后台进程时，退回请用户开新会话说「接力」。"
         )
-    if mode == "cron-tool":
-        return (
+    elif mode == "cron-tool":
+        text = (
             "\n【自动接力】auto_relay 已开启且计划未完成。宿主调度器只能辅助一跳（自动化开出的会话无权再排程），"
             "优先用无头链续作：\n"
             f"  {_CHAIN_CMD.format(script=script)}\n"
@@ -118,11 +118,16 @@ def auto_relay_notice(state, caps=None, hint=None):
             f"  title: 会话接力·自动续作\n  prompt: {prompt}\n"
             "并告知用户：新会话无法再自排程，届时需人工说「接力」或运行 run 续链。"
         )
-    return (
-        "\n【自动接力】auto_relay 已开启且计划未完成，但本宿主暂无可编程的开新会话通道——"
-        "请用户开新会话说「接力」续作；或用任意无头 CLI 执行下面的提示词：\n"
-        f"  {prompt}"
-    )
+    else:
+        text = (
+            "\n【自动接力】auto_relay 已开启且计划未完成，但本宿主暂无可编程的开新会话通道——"
+            "请用户开新会话说「接力」续作；或用任意无头 CLI 执行下面的提示词：\n"
+            f"  {prompt}"
+        )
+    if sessiontool.available(caps):
+        # 交互驾驶舱可选通道：无头链仍是缺省续链，session-tool 由用户/模型择机使用
+        text += "\n\n" + sessiontool.handoff_guide(caps)
+    return text
 
 
 def broken_chain_text(state, caps=None, hint=None):
@@ -131,6 +136,8 @@ def broken_chain_text(state, caps=None, hint=None):
         return "【会话接力】交接已登记；接力续作由无人值守执行器（run 循环）负责，本会话可以直接结束。"
     script = hint or FALLBACK_HINT
     mode = schedule_mode(caps)
+    if sessiontool.available(caps):
+        return sessiontool.stop_guide(caps)
     if mode == "headless":
         return (
             "【会话接力】交接已登记，但接力链尚未启动。请在项目根立即运行：\n"

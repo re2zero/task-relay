@@ -26,11 +26,12 @@ NEW_RELAY = os.path.join(ROOT, "core", "relay.py")
 
 TS_RE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
 TMP_RE = re.compile(r"/tmp/relay-(?:golden|replay)-[A-Za-z0-9_]+")
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 VOLATILE_KEYS = {"updated", "created", "started", "ended", "at"}
 
 
 def normalize(text):
-    return TS_RE.sub("<TS>", TMP_RE.sub("<TMP>", text))
+    return DATE_RE.sub("<DATE>", TS_RE.sub("<TS>", TMP_RE.sub("<TMP>", text)))
 
 
 def scrub(obj):

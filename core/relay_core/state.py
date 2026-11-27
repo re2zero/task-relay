@@ -124,8 +124,11 @@ def register_session(state, sid):
 
 
 def last_done_session(state):
+    """最近完成交接的会话：按 ended 取最新（多 lane 时列表顺序 ≠ 完成顺序）。"""
     done = [s for s in state.get("sessions", []) if s.get("handoff")]
-    return done[-1] if done else None
+    if not done:
+        return None
+    return max(done, key=lambda s: s.get("ended") or "")
 
 
 def session_no(state, sid=None):
@@ -140,3 +143,24 @@ def session_no(state, sid=None):
 
 def current_session_id_env():
     return os.environ.get("CLAUDE_SESSION_ID") or os.environ.get("ZCODE_SESSION_ID")
+
+
+def touch_heartbeat():
+    """L2 watchdog 的确定性信号：只 touch mtime，失败静默。
+
+    钩子侧每事件都调（SessionStart/UserPromptSubmit/Stop），必须保持极轻：
+    1 次 utime，不取锁、不读账本。文件不存在时补建一次。
+    """
+    path = os.path.join(relay_dir(), "heartbeat")
+    try:
+        os.utime(path, None)
+        return True
+    except OSError:
+        pass
+    try:
+        with open(path, "a", encoding="utf-8"):
+            pass
+        os.utime(path, None)
+        return True
+    except OSError:
+        return False

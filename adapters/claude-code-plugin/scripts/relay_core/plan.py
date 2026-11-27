@@ -10,6 +10,7 @@ PLAN.md 的散文段（目标/决策死路）人与模型自由维护；「里�
 import json
 import os
 import re
+import shutil
 import subprocess
 from datetime import datetime, timezone
 
@@ -163,20 +164,74 @@ PLAN_JSON = "plan.json"
 MAX_VERIFY_TIMEOUT = 600
 MAX_AUTO_RETRIES = 2  # failed 任务的自动重试上限，超过靠人介入
 
+SCHEMA_VERSION = 2
+DEFAULT_CONSTITUTION = ".relay/CONSTITUTION.md"
+DEFAULT_BUDGET = {"max_rounds": 40, "max_restarts": 3}
+
+# 规划期 lint 阈值（只告警，不阻塞；粒度检查用启发式，宁松勿吵）
+LINT_TITLE_MAX = 80
+LINT_DELIVER_MAX = 8
+LINT_TASKS_PER_MILESTONE_MAX = 15
+
 
 def plan_json_path():
     return os.path.join(st.relay_dir(), PLAN_JSON)
 
 
+def migrate_doc(doc):
+    """v1 → v2 就地补默认字段（幂等，只补缺失不覆盖已有值）。
+
+    旧账本没有 stage/gates：视为主持人已放行（execute + 双 approved），
+    行为不回退；显式写了 pending 的新账本保持 pending（门禁归 T2）。
+    """
+    if not isinstance(doc, dict):
+        return doc
+    try:
+        version = int(doc.get("version") or 1)
+    except (TypeError, ValueError):
+        version = 1
+    if version < SCHEMA_VERSION:
+        doc["version"] = SCHEMA_VERSION
+    if not doc.get("stage"):
+        doc["stage"] = "execute"
+    gates = doc.get("gates")
+    if not isinstance(gates, dict):
+        gates = {}
+        doc["gates"] = gates
+    gates.setdefault("proposal", "approved")
+    gates.setdefault("plan", "approved")
+    doc.setdefault("constitution", DEFAULT_CONSTITUTION)
+    doc.setdefault("spec", "")
+    budget = doc.get("budget")
+    if not isinstance(budget, dict):
+        budget = {}
+        doc["budget"] = budget
+    for k, v in DEFAULT_BUDGET.items():
+        budget.setdefault(k, v)
+    for t in doc.get("tasks", []) or []:
+        t.setdefault("deliver", [])
+        t.setdefault("cleanup", f"rm -rf .relay/work/{t.get('id', '?')}/")
+        audit = t.get("audit")
+        if not isinstance(audit, dict):
+            audit = {}
+            t["audit"] = audit
+        audit.setdefault("status", "none")
+        audit.setdefault("notes", "")
+        audit.setdefault("rounds", 0)
+        t.setdefault("crash_count", 0)
+    return doc
+
+
 def load_plan():
     try:
         with open(plan_json_path(), encoding="utf-8") as f:
-            return json.load(f)
+            return migrate_doc(json.load(f))
     except (OSError, ValueError):
         return None
 
 
 def save_plan(doc):
+    migrate_doc(doc)
     doc["updated"] = st.now_iso()
     st.atomic_write(plan_json_path(),
                     json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
@@ -198,10 +253,17 @@ def update_plan(fn):
 
 def new_plan_doc(project):
     return {
-        "version": 1,
+        "version": SCHEMA_VERSION,
         "project": project,
         "created": st.now_iso(),
         "updated": st.now_iso(),
+        # 直接建账本（task add / migrate）视为已过双门；/relay new 的 gated
+        # 流程会显式写 stage/gates（T2）。spec 留空由规划流程登记。
+        "stage": "execute",
+        "gates": {"proposal": "approved", "plan": "approved"},
+        "constitution": DEFAULT_CONSTITUTION,
+        "spec": "",
+        "budget": dict(DEFAULT_BUDGET),
         "milestones": [],
         "tasks": [],
     }
@@ -219,17 +281,35 @@ def find_task(doc, key):
     return hits[0] if len(hits) == 1 else None
 
 
-def add_task(doc, title, milestone=None, verify=None, depends=None):
+def dedupe(seq):
+    """保序去重（大小写不敏感）：--depends 多写/重复写都只记一次。"""
+    out, seen = [], set()
+    for x in seq or []:
+        key = (x or "").strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(x.strip())
+    return out
+
+
+def add_task(doc, title, milestone=None, verify=None, depends=None,
+             deliver=None, cleanup=None):
     nums = [int(m.group(1)) for t in doc.get("tasks", [])
             for m in [re.match(r"T(\d+)$", t["id"])] if m]
+    task_id = f"T{max(nums, default=0) + 1}"
     task = {
-        "id": f"T{max(nums, default=0) + 1}",
+        "id": task_id,
         "title": title,
         "milestone": milestone,
         "status": "todo",
-        "depends": list(depends or []),
+        "depends": dedupe(depends),
         "verify": ({"type": "shell", "cmd": verify} if verify
                    else {"type": "manual", "cmd": None}),
+        "deliver": dedupe(deliver),
+        "cleanup": (cleanup if cleanup is not None
+                    else f"rm -rf .relay/work/{task_id}/"),
+        "audit": {"status": "none", "notes": "", "rounds": 0},
+        "crash_count": 0,
         "attempts": 0,
         "claimed_by": None,
         "claimed_at": None,
@@ -323,14 +403,27 @@ def try_claim(task_key, holder, lease_minutes=60, force=False):
     return update_plan(fn)
 
 
+def _verify_command(cmd):
+    """验收命令的 subprocess 参数：优先 bash -o pipefail。
+
+    验收命令常写 `… | tail -n`；/bin/sh（dash）取管道末段退出码，上游测试失败
+    会被 tail 的 0 吞成「通过」。bash pipefail 让真实失败传播；无 bash 时退回
+    shell=True（保持旧行为，仅牺牲该保护）。
+    """
+    if os.name == "posix" and shutil.which("bash"):
+        return ["bash", "-o", "pipefail", "-c", cmd], {}
+    return cmd, {"shell": True}
+
+
 def run_verify(task, cwd, timeout=MAX_VERIFY_TIMEOUT):
     """执行 shell 验收命令；返回 (passed, detail)，manual 验收返回 (None, 'manual')。"""
     v = task.get("verify") or {}
     if v.get("type") != "shell" or not v.get("cmd"):
         return None, "manual"
+    argv, kwargs = _verify_command(v["cmd"])
     try:
-        r = subprocess.run(v["cmd"], shell=True, cwd=cwd, capture_output=True,
-                           text=True, timeout=timeout)
+        r = subprocess.run(argv, cwd=cwd, capture_output=True,
+                           text=True, timeout=timeout, **kwargs)
     except subprocess.TimeoutExpired:
         task["result"] = {"exit": "timeout", "tail": f"验收超时（>{timeout}s）"}
         return False, task["result"]["tail"]
@@ -417,3 +510,143 @@ def scrape_plan_md():
                 continue  # 模板占位
             tasks.append({"title": title, "done": m.group(1) == "x"})
     return milestones, tasks, cur
+
+
+# --------------------------------------------------------------------------- #
+# 规划期 lint：在无人值守实施前把结构性问题挡在门外                              #
+# --------------------------------------------------------------------------- #
+
+def _normpath(p):
+    p = (p or "").strip().replace("\\", "/")
+    if not p:
+        return ""
+    p = os.path.normpath(p).replace("\\", "/")
+    return "" if p == "." else p.rstrip("/")
+
+
+def _paths_intersect(a, b):
+    """a/b 相同或互为祖先目录（按路径边界，不把 src/a 与 src/ab 判成冲突）。"""
+    if not a or not b:
+        return False
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def _dependency_cycles(by_id):
+    """DFS 找依赖环；返回 [[task_id, ...], ...]（每个环按节点集合去重）。"""
+    color = {k: 0 for k in by_id}  # 0=未访问 1=栈中 2=完成
+    stack, found, seen = [], [], set()
+
+    def visit(key):
+        color[key] = 1
+        stack.append(key)
+        for dep in by_id[key].get("depends") or []:
+            dk = (dep or "").strip().lower()
+            if dk not in by_id or color.get(dk) == 2:
+                continue
+            if color.get(dk) == 1:
+                cycle = stack[stack.index(dk):]
+                sig = tuple(sorted(cycle))
+                if sig not in seen:
+                    seen.add(sig)
+                    found.append([by_id[k].get("id") for k in cycle])
+            else:
+                visit(dk)
+        stack.pop()
+        color[key] = 2
+
+    for k in list(by_id):
+        if color[k] == 0:
+            visit(k)
+    return found
+
+
+def lint_plan(doc):
+    """规划期静态检查，返回 issue 列表：
+
+    {"level": "error|warn", "code": str, "task": str, "message": str}
+
+    error 会阻塞（task lint 退出非零）：ID 重复/未知依赖/自依赖/依赖环。
+    warn 只提示：无 shell 验收、交付路径交集、粒度可疑。
+    """
+    issues = []
+
+    def add(level, code, task, message):
+        issues.append({"level": level, "code": code,
+                       "task": task or "-", "message": message})
+
+    tasks = list((doc or {}).get("tasks", []) or [])
+    by_id = {}
+    for t in tasks:
+        key = (t.get("id") or "").strip().lower()
+        if not key:
+            add("error", "missing-id", t.get("title"), "任务缺少 ID")
+            continue
+        if key in by_id:
+            add("error", "duplicate-id", t.get("id"),
+                f"任务 ID 重复：{t.get('id')}")
+            continue
+        by_id[key] = t
+
+    for t in tasks:
+        tid = (t.get("id") or "").strip()
+        deps = [(d or "").strip() for d in (t.get("depends") or [])]
+        if len({d.lower() for d in deps}) != len(deps):
+            add("warn", "duplicate-depend", tid, "depends 含重复项（已忽略重复）")
+        for d in deps:
+            dk = d.lower()
+            if dk == tid.lower():
+                add("error", "self-depend", tid, f"任务依赖自身：{d}")
+            elif dk not in by_id:
+                add("error", "unknown-depend", tid, f"依赖的任务不存在：{d}")
+
+    for cycle in _dependency_cycles(by_id):
+        add("error", "dep-cycle", "、".join(cycle),
+            "依赖环：" + " → ".join(cycle + [cycle[0]]))
+
+    deliver_map = {
+        t.get("id"): [_normpath(p) for p in (t.get("deliver") or []) if _normpath(p)]
+        for t in tasks
+    }
+    for t in tasks:
+        seen = set()
+        for p in deliver_map.get(t.get("id"), []):
+            if p in seen:
+                add("warn", "duplicate-deliver", t.get("id"),
+                    f"deliver 含重复路径：{p}")
+            seen.add(p)
+    ids = [t.get("id") for t in tasks]
+    for i, left in enumerate(ids):
+        for right in ids[i + 1:]:
+            for x in deliver_map.get(left, []):
+                for y in deliver_map.get(right, []):
+                    if _paths_intersect(x, y):
+                        add("warn", "deliver-overlap", f"{left}/{right}",
+                            f"交付路径有交集：{x} ↔ {y}"
+                            "（并行 lane 可能互相覆盖，建议用 depends 串行）")
+
+    for t in tasks:
+        v = t.get("verify") or {}
+        if v.get("type") != "shell" or not (v.get("cmd") or "").strip():
+            add("warn", "no-verify", t.get("id"),
+                "无 shell 验收命令（规划期任务应有可执行验收）")
+        title = (t.get("title") or "").strip()
+        if len(title) > LINT_TITLE_MAX:
+            add("warn", "granularity", t.get("id"),
+                f"任务标题过长（{len(title)} 字），疑似粒度过粗，建议拆分")
+        if len(deliver_map.get(t.get("id"), [])) > LINT_DELIVER_MAX:
+            add("warn", "granularity", t.get("id"),
+                f"交付物过多（{len(deliver_map[t.get('id')])} 项），建议拆分")
+
+    per_milestone = {}
+    for t in tasks:
+        per_milestone.setdefault(t.get("milestone") or "-", []).append(t.get("id"))
+    for ms, mids in per_milestone.items():
+        if len(mids) > LINT_TASKS_PER_MILESTONE_MAX:
+            add("warn", "granularity", ms,
+                f"里程碑任务过多（{len(mids)} 个），考虑拆分里程碑或合并细项")
+
+    return issues
+
+
+def lint_has_errors(issues):
+    return any(i.get("level") == "error" for i in issues)

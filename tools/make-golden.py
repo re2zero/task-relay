@@ -44,7 +44,9 @@ HANDOFF_MD = """# HANDOFF-01（会话 #1 → 会话 #2）
 def base_env(tmp):
     env = dict(os.environ)
     for k in ("CLAUDE_SESSION_ID", "ZCODE_SESSION_ID", "RELAY_CLI",
-              "RELAY_WRITE_GUARD", "ZCODE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"):
+              "RELAY_WRITE_GUARD", "ZCODE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT",
+              "RELAY_PROFILE", "RELAY_NO_AUTO", "RELAY_HEADLESS",
+              "PROJECT_DIR", "RELAY_PROJECT_DIR"):
         env.pop(k, None)
     env["ZCODE_PROJECT_DIR"] = tmp
     return env

@@ -89,6 +89,35 @@ class RunnerTests(unittest.TestCase):
             return [json.loads(line) for line in f if line.strip()]
 
 
+class LaunchInjectionTests(unittest.TestCase):
+    """worker 提示词经 env 注入：任务标题里的 shell 元字符必须原样到达宿主 CLI。"""
+
+    CAPTURE = ('import json, sys\n'
+               'with open(".relay/captured.json", "w", encoding="utf-8") as f:\n'
+               '    json.dump(sys.argv[1:], f, ensure_ascii=False)\n')
+
+    def setUp(self):
+        self.p = TempProject()
+        self.cap = self.p.write("capture.py", self.CAPTURE)
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_task_title_metacharacters_are_literal_argv(self):
+        title = '标题$(touch PWNED) `touch PWNED2` $HOME "q" \\ end'
+        self.p.run(["task", "add", title, "--verify", "true"])
+        tpl = f'python3 {self.cap} "{{prompt}}" "{{cwd}}"'
+        r = self.p.run(["run", "--max", "1"], env_extra={
+            "RELAY_AGENT": "custom", "RELAY_AGENT_CMD": tpl})
+        self.assertIn("达到最大轮数 1", r.stdout)
+        argv = json.loads(self.p.read(".relay/captured.json"))
+        self.assertEqual(len(argv), 2)
+        self.assertIn(title, argv[0])              # 元字符原样保留
+        self.assertEqual(argv[1], self.p.path)     # cwd 也按一个词注入
+        for pwned in ("PWNED", "PWNED2"):
+            self.assertFalse(os.path.exists(os.path.join(self.p.path, pwned)))
+
+
 class NoAutoTests(unittest.TestCase):
     def setUp(self):
         self.p = TempProject()

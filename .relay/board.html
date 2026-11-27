@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>看板 · session-relay</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 14px/1.6 system-ui, -apple-system, "Noto Sans CJK SC", sans-serif;
+         margin: 0 auto; max-width: 1080px; padding: 24px; }
+  h1 { font-size: 22px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; }
+  .meta { color: #666; display: grid; gap: 2px; }
+  .bar { background: #e5e7eb; border-radius: 4px; height: 10px; margin: 8px 0 4px; overflow: hidden; }
+  .bar > span { display: block; height: 100%; background: #2563eb; width: 100%; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #e5e7eb; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f8fafc; font-weight: 600; }
+  code { font-family: ui-monospace, monospace; }
+  .alert { border: 1px solid #dc2626; background: #fef2f2; color: #991b1b;
+            border-radius: 6px; padding: 8px 12px; margin: 12px 0; }
+  .s-done { color: #15803d; } .s-failed, .s-blocked { color: #b91c1c; }
+  .s-doing { color: #1d4ed8; }
+</style>
+</head>
+<body>
+<h1>看板：session-relay</h1>
+<div class="meta">
+  <div>状态：done · 阶段：done</div>
+  <div>当前里程碑：M1 流水线基建 · 门禁：proposal approved / plan approved</div>
+  <div>心跳：- 前 · 渲染：2026-11-28 00:33:17</div>
+</div>
+<div class="bar"><span></span></div>
+<div>10/10 done（100%）</div>
+
+<h2>任务</h2>
+<table>
+<thead><tr><th>ID</th><th>任务</th><th>状态</th><th>里程碑</th><th>认领</th><th>尝试</th><th>审计</th></tr></thead>
+<tbody>
+<tr><td>T1</td><td>T1 账本 v2：schema 增量+task add 新字段+规划期 lint</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>1</td><td>none</td></tr>
+<tr><td>T2</td><td>T2 spec 变更包+constitution+门禁状态机+/relay new|approve</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>1</td><td>none</td></tr>
+<tr><td>T3</td><td>T3 runner L1 加固：轮级超时+崩溃分离计数退避+心跳+预算熔断</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>1</td><td>none</td></tr>
+<tr><td>T4</td><td>T4 权限策略闸：PreToolUse/PermissionRequest 钩子 deny 白名单</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>1</td><td>none</td></tr>
+<tr><td>T5</td><td>T5 审计轮：独立会话质量门+打回结算+audit_rounds 上限</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>1</td><td>none</td></tr>
+<tr><td>T6</td><td>T6 watchdog：心跳判据+休眠免疫+systemd install+ALERT</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>2</td><td>none</td></tr>
+<tr><td>T7</td><td>T7 看板渲染器：board.md+board.html 双输出+结算侧刷新接线</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>1</td><td>none</td></tr>
+<tr><td>T8</td><td>T8 session-tool 通道：capabilities+交接/Stop 指引文案+profile 更新</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>1</td><td>none</td></tr>
+<tr><td>T9</td><td>T9 测试横切：新模块单测齐+golden 重生成+CI 绿</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>1</td><td>none</td></tr>
+<tr><td>T10</td><td>T10 E2E 演练+文档：relay-lab 全链+杀链演练+权限闸演练+README/PROTOCOL 更新</td><td class='s-done'>done</td><td>M1 流水线基建</td><td>-</td><td>1</td><td>none</td></tr>
+</tbody>
+</table>
+<h2>最近轮次</h2>
+<table>
+<thead><tr><th>轮</th><th>时间</th><th>任务</th><th>退出</th><th>耗时(s)</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>2026-11-27T23:47:51+08:00</td><td>T1</td><td>0</td><td>1495.1</td></tr>
+<tr><td>1</td><td>2026-11-27T23:47:51+08:00</td><td>T4</td><td>0</td><td>1495.1</td></tr>
+<tr><td>2</td><td>2026-11-27T23:56:54+08:00</td><td>T3</td><td>0</td><td>543.6</td></tr>
+<tr><td>3</td><td>2026-11-28T00:11:20+08:00</td><td>T5</td><td>0</td><td>866.4</td></tr>
+<tr><td>3</td><td>2026-11-28T00:11:20+08:00</td><td>T6</td><td>0</td><td>866.4</td></tr>
+<tr><td>4</td><td>2026-11-28T00:21:31+08:00</td><td>T9</td><td>0</td><td>610.2</td></tr>
+</tbody>
+</table>
+<h2>审计结论</h2>
+<ul><li>（尚无审计轮）</li></ul>
+<h2>会话</h2>
+<ul><li>#5 <code>sess_c59cd2b6-e154-445d-8a0d-7ce43f340993</code> done 交接 .relay/journal/HANDOFF-004.md</li><li>#6 <code>sess_df2baad4-a9f0-488c-a78d-aea6f1844c3f</code> done 交接 .relay/journal/HANDOFF-006.md</li><li>#7 <code>sess_64fde1c9-49d3-4e6a-a2df-9d3a845fb290</code> done 交接 .relay/journal/HANDOFF-007.md</li></ul>
+</body>
+</html>

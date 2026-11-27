@@ -22,6 +22,7 @@ EVENT_DISPLAY = {
     "stop": "Stop",
     "pre-tool": "PreToolUse",
     "post-tool": "PostToolUse",
+    "permission": "PermissionRequest",
 }
 
 
@@ -73,6 +74,8 @@ def normalize_claude(event, raw):
         "reason": raw.get("reason") or raw.get("source") or "startup",
         "prompt": raw.get("prompt") or "",
         "tool_name": raw.get("tool_name") or raw.get("toolName") or "",
+        "tool_input": raw.get("tool_input") or raw.get("toolInput") or {},
+        "permission_mode": raw.get("permission_mode") or raw.get("permissionMode") or "",
         "cwd": raw.get("cwd") or "",
     }
 
@@ -80,6 +83,8 @@ def normalize_claude(event, raw):
 def render_claude(event, response):
     """claude/zcode 形：注入走 hookSpecificOutput；拦截走 decision:block。
 
+    deny 走各事件官方的权限决定 schema（ZCode 4.0 严格 JSON，多键即校验失败）：
+    PreToolUse → permissionDecision:deny；PermissionRequest → decision.behavior:deny。
     键序与 0.x 的 out_json 一致；Stop 的静默是「零输出」，其余事件静默打 `{}`。
     """
     if response is None:
@@ -88,12 +93,24 @@ def render_claude(event, response):
     if action == "block":
         return json.dumps({"decision": "block", "reason": response.get("reason", "")},
                           ensure_ascii=False)
+    if action == "deny":
+        reason = response.get("reason", "")
+        if event == "permission":
+            return json.dumps(
+                {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                        "decision": {"behavior": "deny", "message": reason}}},
+                ensure_ascii=False)
+        return json.dumps(
+            {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                    "permissionDecision": "deny",
+                                    "permissionDecisionReason": reason}},
+            ensure_ascii=False)
     if action == "inject":
         return json.dumps(
             {"hookSpecificOutput": {"hookEventName": EVENT_DISPLAY.get(event, "Stop"),
                                     "additionalContext": response.get("text", "")}},
             ensure_ascii=False)
-    if event == "stop":
+    if event == "stop" or event in ("pre-tool", "permission"):
         return None
     return "{}"
 
