@@ -30,16 +30,10 @@ PROJECT="${PROJECT_DIR:-$PWD}"
 STATE="$PROJECT/.relay/state.json"
 PLAN="$PROJECT/.relay/PLAN.md"
 
-[ -f "$STATE" ] || { echo "[chain] 未找到 $STATE：先初始化接力计划（/relay init 或 relay.py init）"; exit 1; }
+[ -f "$STATE" ] || { echo "[chain] 未找到 $STATE：先初始化接力计划（/relay init 或 relay.js init）"; exit 1; }
 
 state_done() {
-  python3 - "$STATE" <<'PY'
-import json, sys
-try:
-    sys.exit(0 if json.load(open(sys.argv[1])).get("status") == "done" else 1)
-except Exception:
-    sys.exit(1)
-PY
+  node -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(s.status==="done"?0:1)}catch{process.exit(1)}' "$STATE"
 }
 
 run_agent() { # $1 = 本轮完整提示词
@@ -65,7 +59,7 @@ run_agent() { # $1 = 本轮完整提示词
   esac
 }
 
-ROUND_PROMPT="${RELAY_PROMPT:-先读 .relay/PLAN.md 与 .relay/journal/ 下最新交接文档，按项目接力协议继续推进当前里程碑；完成一个里程碑或判断上下文将满时，立即执行交接三步（更新 PLAN.md、写 HANDOFF 交接文档、登记）。本会话结束前必须完成交接三步。若计划已全部完成：在 .relay/PLAN.md 顶部另起一行写入退出标记（HTML 注释内写 RELAY:EXIT，形如 <!-- RELAY:EXIT -->），并把 .relay/state.json 的 status 置为 done（或运行 relay.py complete）。}"
+ROUND_PROMPT="${RELAY_PROMPT:-先读 .relay/PLAN.md 与 .relay/journal/ 下最新交接文档，按项目接力协议继续推进当前里程碑；完成一个里程碑或判断上下文将满时，立即执行交接三步（更新 PLAN.md、写 HANDOFF 交接文档、登记）。本会话结束前必须完成交接三步。若计划已全部完成：在 .relay/PLAN.md 顶部另起一行写入退出标记（HTML 注释内写 RELAY:EXIT，形如 <!-- RELAY:EXIT -->），并把 .relay/state.json 的 status 置为 done（或运行 relay.js complete）。}"
 
 for i in $(seq 1 "$MAX_ROUNDS"); do
   if grep -q -- '<!-- RELAY:EXIT -->' "$PLAN" 2>/dev/null; then

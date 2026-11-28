@@ -1,18 +1,18 @@
 # 适配指南：把 session-relay 移植到新宿主
 
-协议核心（`.relay/` 契约 + `core/relay_core/` + 节拍规则）宿主无关。适配一个宿主 = **一份 Profile（适配器私有）+ 几个集成点的胶水**，不复制任何协议逻辑。
+协议核心（`.relay/` 契约 + `ts/src/relay_core/` + 节拍规则）宿主无关。适配一个宿主 = **一份 Profile（适配器私有）+ 几个集成点的胶水**，不复制任何协议逻辑。
 
 ## 分层与依赖规则（0.6 起，只允许向下）
 
 ```
 宿主层    钩子触发 / 命令 / 无头 CLI
-适配层    profile_<host>.py（适配器私有）+ hooks.json + 命令/技能文本
+适配层    profile_<host>.mjs（适配器私有）+ hooks.json + 命令/技能文本
 契约层    relay_core.contract / profiles / capabilities —— 宿主知识的边界墙
 内核层    engine（七事件）/ plan（任务账本）/ runner（执行闭环）/ findings / brief / state
 数据契约  被接力项目根下 .relay/（宿主无关的真相）
 ```
 
-**Profile 三件事**（`adapters/<host>/profile_<host>.py`，模块级 `PROFILE` 实例）：
+**Profile 三件事**（`adapters/<host>/profile_<host>.mjs`，模块级 `PROFILE` 实例）：
 
 1. `normalize(event, raw)`：宿主 stdin → 规范 payload（session_id / reason / prompt / tool_name / cwd）；
 2. `render(event, response)`：规范响应 → 宿主输出文本（None = 不打印）；
@@ -32,14 +32,14 @@
 | `cross_session_read` | str / None | 跨会话上下文工具名；无则简报不引导 |
 | `session_id` | `stdin+env` | 会话 id 来源 |
 
-内核行为按能力降级（绝不 `if host == …`）：stop 拦截 `block 可用 → 拦回`；`仅可注入 → 尽力提示`；`皆无 → 静默靠自律`。自动接力指引按 `schedule_mode` 分流：cron-tool 给 CronCreate 参数；headless 给 `relay.py run --once`；manual 请用户开新会话。
+内核行为按能力降级（绝不 `if host == …`）：stop 拦截 `block 可用 → 拦回`；`仅可注入 → 尽力提示`；`皆无 → 静默靠自律`。自动接力指引按 `schedule_mode` 分流：cron-tool 给 CronCreate 参数；headless 给 `relay.js run --once`；manual 请用户开新会话。
 
 ## 集成点
 
 | 集成点 | 要做的事 | 缺省降级 |
 |---|---|---|
 | 1. 开场注入 | 宿主的会话开始事件 → `hook session-start` → 渲染注入 | 模型按节拍自查 |
-| 2. 提示锚点 | 用户提交事件 → `hook user-prompt`（内核自带节流去重） | `relay.py digest` 手动前置 |
+| 2. 提示锚点 | 用户提交事件 → `hook user-prompt`（内核自带节流去重） | `relay.js digest` 手动前置 |
 | 3. 收尾拦截 | 会话结束事件 → `hook stop`（内核自带分级：先推进/将满交接/断链补排） | 靠自律 |
 | 4. 接力命令 | 斜杠命令 `/relay <init|next|task|next-task|status|handoff|skip|auto|run|…>` | 用户直接说「接力」 |
 | 5. 无头闭环 | 确认宿主无头调用方式 → 能力表 `headless_cmd` 或 `RELAY_AGENT_CMD` 模板 | 手动逐会话 |
@@ -70,15 +70,15 @@
 
 ### MCP 控制面（ZCode 专属，0.9.0）
 
-- `adapters/zcode-plugin/scripts/relay-mcp.mjs`（适配器私有，不参与同步）：零依赖 Node 单文件，MCP stdio 暴露 9 工具（status / next_task / task_add / claim / verify / set / note / handoff / digest），全部 shell 出 relay.py，自身零业务逻辑。
+- `adapters/zcode-plugin/scripts/relay-mcp.mjs`（适配器私有，不参与同步）：零依赖 Node 单文件，MCP stdio 暴露 9 工具（status / next_task / task_add / claim / verify / set / note / handoff / digest），全部 shell 出 relay.js，自身零业务逻辑。
 - plugin.json `mcpServers` 写 `command:"node"` + `cwd:${CLAUDE_PROJECT_DIR}`；ZCode 安装时把 `node` 改写为自家内置 runtime（实证：android-emulator 同款，进程 exe = `/opt/ZCode/zcode … __zcode-plugin-host`）——无 nvm PATH 问题，这是 ZCode 专属能力，其他宿主不适配。
-- spawn relay.py 时钉死 `ZCODE_PROJECT_DIR=<cwd>`：`project_root()` 环境变量优先于 cwd，防宿主多开时继承串项目。
+- spawn relay.js 时钉死 `ZCODE_PROJECT_DIR=<cwd>`：`project_root()` 环境变量优先于 cwd，防宿主多开时继承串项目。
 - 边界：`run` / `board` / `audit` / `migrate` / `watchdog` 不进 MCP 面（重操作 / 长时操作保留 Bash 显式路径）；会话无 MCP 工具（无头 / CLI）自动退回 Bash，两路等价。
 - 测试：`tests/test_mcp.py` 真进程 JSON-RPC 往返（node 缺席跳过）。
 
 ### 无人值守、L2 与宿主环境（宿主无关，但环境有宿主差异）
 
-- `relay.py run` 的 L1 自愈与 `watchdog` 的 L2 判据都在内核，配置见根 README 的 `.relay/config.json` 参考。适配器不复制这些逻辑，只需保证宿主无头 CLI 能被 `RELAY_AGENT_CMD` / `headless_cmd` 模板正确调用。
+- `relay.js run` 的 L1 自愈与 `watchdog` 的 L2 判据都在内核，配置见根 README 的 `.relay/config.json` 参考。适配器不复制这些逻辑，只需保证宿主无头 CLI 能被 `RELAY_AGENT_CMD` / `headless_cmd` 模板正确调用。
 - **systemd unit 的 PATH**：`watchdog install` 生成的 service 会写 `Environment=PATH=<install 时探测到的 node 目录 + 标准 PATH>`。原因：systemd user manager 的 PATH 通常不含 nvm/volta 等用户态 node，而 ZCode 预设要执行 `node zcode.cjs`。若安装时的 shell 也解析不到 node，设 `watchdog.service_path` 显式指定；装完用 `systemctl --user list-timers` 与 `journalctl --user -u <unit>` 验证，而不是只看 install 成功。
 - **cron 退化**：无 systemd（容器/WSL1）时 `watchdog install` 只打印 crontab 行，**必须人工添加**；`uninstall` 不会替你删用户 crontab。
 - **审计模型**：审计轮跟随宿主 CLI 的默认模型（不传 `--model`，也不写死模型名）；宿主换默认模型，审计随之变化。
@@ -90,16 +90,16 @@
 ```
 adapters/<host>-plugin/
   .zcode-plugin/ | .claude-plugin/ | <该宿主的清单目录>
-  profile_<host>.py                # 适配器私有：normalize/render/能力表（不参与同步）
+  profile_<host>.mjs                # 适配器私有：normalize/render/能力表（不参与同步）
   scripts/relay-mcp.mjs            # 适配器私有：MCP 控制面（仅 zcode，不参与同步）
   skills/session-relay/SKILL.md    # 协议正文（宿主化路径提示）
   commands/relay.md                # 集成点 4
   hooks/hooks.json                 # 集成点 1/2/3（args 带 --profile <host>）
-  scripts/relay.py + relay_core/   # 由 tools/sync-core.sh 从 core/ 整目录同步，勿手改
+  scripts/relay.js + relay_core/    # 由 tools/sync-core.sh 从 ts/dist/src 同步（构建产物），勿手改
 
-adapters/pi-extension/              # pi / omp：扩展式适配（relay.ts + profile_pi.py）
+adapters/pi-extension/              # pi / omp：扩展式适配（扩展 + profile_pi.mjs）
 adapters/universal/                 # 任意宿主：AGENTS.md 片段 + 脚本副本（缺省 generic profile）
-adapters/bitfun/                    # BitFun：install.sh 用 --profile-file 指向 profile_bitfun.py
+adapters/bitfun/                    # BitFun：install.sh 用 --profile-file 指向 profile_bitfun.mjs
 ```
 
 改完运行 `bash tools/sync-core.sh`（CI 用 `--check` 防漂移；profile 文件不在同步范围），并跑该宿主的校验器（ZCode：`zcode plugins validate adapters/zcode-plugin`）。
@@ -123,14 +123,14 @@ adapters/bitfun/                    # BitFun：install.sh 用 --profile-file 指
 ### Claude Code（未实测）
 
 - 事件同形且另有 `PreCompact`（增强点，已接入 `hook compact`）；钩子用 `type:"command"` 字符串 + `${CLAUDE_PLUGIN_ROOT}`，`timeout` 单位为秒；清单 `.claude-plugin/plugin.json`。权限闸已接 `PreToolUse`（matcher `Bash` → `hook pre-tool`）；Claude Code 无 PermissionRequest 事件，兜底由 PreToolUse 单闸承担。
-- 无头：`claude -p <prompt>`。**开新会话贴提示词**：`headless`——无调度器，交接后跑 `relay.py run --once` 或请用户开新会话；无 ReadSessionContext，简报不引导跨会话拉取。
+- 无头：`claude -p <prompt>`。**开新会话贴提示词**：`headless`——无调度器，交接后跑 `relay.js run --once` 或请用户开新会话；无 ReadSessionContext，简报不引导跨会话拉取。
 
 ### BitFun / OpenBitFun（GCWing/BitFun，已装未实机验证）
 
 - Rust 运行时 + Tauri 桌面，可执行名 `openbitfun`；**hook 契约 = Codex**（"A Codex hook script runs in OpenBitFun unchanged"）。
 - 事件 11 个：`PreToolUse, PermissionRequest, PostToolUse, PreCompact, PostCompact, SessionStart, SessionEnd, UserPromptSubmit, SubagentStart, SubagentStop, Stop`。
 - handler 字段仅 `type`/`command`/`commandWindows`/`timeout`/`statusMessage`——**只支持 `type:"command"` 字符串，写 `process`+`args` 会被判非法**（与 ZCode 相反，勿直接复用 hooks.json）。
-- **不注入插件根变量**（`PLUGIN_ROOT` 明确不支持）：命令必须是可解析路径，本适配器用 `RELAY_CLI=<abs> python3 <abs> --profile-file <abs> hook <event>` 形式。
+- **不注入插件根变量**（`PLUGIN_ROOT` 明确不支持）：命令必须是可解析路径，本适配器用 `RELAY_CLI=<abs> node <abs> --profile-file <abs> hook <event>` 形式。
 - stdin：`session_id, cwd, hook_event_name, model, permission_mode`；`SessionStart` 带 `source`、`UserPromptSubmit` 带 `prompt`、`Stop` 带 `stop_hook_active`。已知 `transcript_path` 恒为 null。
 - 输出：exit 0 时 stdout 按 JSON 解析，支持 `hookSpecificOutput.additionalContext` 与 `decision:"block"+reason`；exit 2 = 阻断。**Stop 续跑上限 3 次**。
 - 配置位置：用户级 `~/.config/openbitfun/config/hooks.json`（默认启用）；项目级 `<workspace>/.openbitfun/config/hooks.json`（需 `app.hooks.project_hooks_enabled:true`，默认关）。
@@ -142,14 +142,14 @@ adapters/bitfun/                    # BitFun：install.sh 用 --profile-file 指
 - **无 hooks.json**，只有扩展 API：`pi.on(event, handler)` + `pi.registerCommand`；事件观察到 `session_start / input / before_agent_start / context / turn_end / tool_call / tool_result`。
 - 注入通道：`context` 事件可改写 `messages`（把锚点拼到最新一条 user 消息前）；`input` 事件返回 `{action:"handled"}` 可中止整个 agent loop（本适配器不用，避免吞掉用户输入）。
 - **无 block 语义**：`turn_end` 只能 `ctx.ui.notify` 提示，不能拦回会话；也无 `PreCompact`。能力表 `block:false` + `inject:prepend`，内核自动降级。
-- 适配器：`adapters/pi-extension/relay.ts`（事件映射到 `relay.py --profile pi hook …`，出站为规范 JSON `{action,text|reason}`）。⚠️ 未实机验证——本机扩展目录存在但 CLI 未在 PATH 中，事件形状取自现有扩展 `trinity_pi.ts`。
+- 适配器：`adapters/pi-extension/relay.ts`（事件映射到 `relay.js --profile pi hook …`，出站为规范 JSON `{action,text|reason}`）。⚠️ 未实机验证——本机扩展目录存在但 CLI 未在 PATH 中，事件形状取自现有扩展 `trinity_pi.ts`。
 - 指令文件：`~/.pi/agent/AGENTS.md`、`~/.omp/agent/AGENTS.md` → universal 片段直接可用。
 - 无头：`pi -p` / `omp -p` **未确认**——`schedule_mode: manual`；确认后填 `headless_cmd` 即升 `headless`。
 
 ## 新增宿主 PR 清单
 
-1. 新建 `adapters/<host>/profile_<host>.py`（normalize/render/能力表——**先查证三件事**：stdin 字段、输出 schema、能否开新会话贴提示词）；
-2. 事件名映射到 `relay.py --profile <host> hook <规范事件>`，不要复制协议逻辑；
+1. 新建 `adapters/<host>/profile_<host>.mjs`（normalize/render/能力表——**先查证三件事**：stdin 字段、输出 schema、能否开新会话贴提示词）；
+2. 事件名映射到 `relay.js --profile <host> hook <规范事件>`，不要复制协议逻辑；
 3. 能实现几个集成点算几个（hooks.json / 命令 / 技能），其余靠能力降级；
 4. `bash tools/sync-core.sh` 同入脚本副本（profile 文件不受影响）；
 5. 在本文件追加宿主笔记（事件名、输出 schema、变量、续跑上限、无头调用、已验证程度），更新根 README 的宿主支持矩阵与 CHANGELOG；

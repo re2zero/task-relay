@@ -1,32 +1,37 @@
 #!/usr/bin/env bash
-# sync-core.sh —— 把 core/ 规范源同步进各适配器（整目录复制，安装流程无需构建步骤）。
-#                 各适配器的 profile_<host>.py 是适配器私有文件，不参与同步、不会被覆盖。
+# sync-core.sh —— 把 TS 构建产物（ts/dist/src）同步进各适配器 scripts/。
+#                 0.10.0 起规范实现是 TypeScript：先 `npm --prefix ts run build` 再同步；
+#                 安装流程无需构建（适配器里是已编译的零依赖 JS）。
+#                 各适配器的 profile_<host>.mjs / relay-mcp.mjs 是适配器私有文件，
+#                 不参与同步、不会被覆盖；python 旧内核（relay.py + relay_core/）同步时清除。
 # 用法: bash tools/sync-core.sh          同步
 #       bash tools/sync-core.sh --check  仅校验漂移（CI），有差异退出 1
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DIST="$ROOT/ts/dist/src"
 TARGETS=(
-  "adapters/zcode-plugin"
-  "adapters/claude-code-plugin"
-  "adapters/universal"
+  "adapters/zcode-plugin/scripts"
+  "adapters/claude-code-plugin/scripts"
+  "adapters/universal/scripts"
 )
+[ -d "$DIST" ] || { echo "缺 $DIST：先 cd ts && npm run build" >&2; exit 1; }
 status=0
 for t in "${TARGETS[@]}"; do
-  src="$ROOT/core/relay.py"
-  dst="$ROOT/$t/scripts/relay.py"
+  dst="$ROOT/$t"
   if [ "${1:-}" = "--check" ]; then
-    cmp -s "$src" "$dst" || { echo "漂移: $dst"; status=1; }
-    if ! diff -r -x '__pycache__' -x '*.pyc' "$ROOT/core/relay_core" "$ROOT/$t/scripts/relay_core" >/dev/null 2>&1; then
-      echo "漂移: $t/scripts/relay_core/"; status=1
+    # 只比同步产物（scripts/ 里还有适配器私有的 relay-mcp.mjs / profile_*.mjs / relay-chain.sh）
+    cmp -s "$DIST/relay.js" "$dst/relay.js" || { echo "漂移: $t/relay.js"; status=1; }
+    if ! diff -r -x '*.map' "$DIST/relay_core" "$dst/relay_core" >/dev/null 2>&1; then
+      echo "漂移: $t/relay_core/"; status=1
     fi
   else
-    mkdir -p "$ROOT/$t/scripts"
-    cp "$src" "$dst"
-    rm -rf "$ROOT/$t/scripts/relay_core"
-    cp -R "$ROOT/core/relay_core" "$ROOT/$t/scripts/relay_core"
-    find "$ROOT/$t/scripts/relay_core" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
-    echo "同步 → $t/scripts/（relay.py + relay_core/）"
+    mkdir -p "$dst"
+    # python 旧内核退役：同步即清除
+    rm -rf "$dst/relay.py" "$dst/relay_core"
+    cp -R "$DIST/." "$dst/"
+    chmod +x "$dst/relay.js"
+    echo "同步 → $t/（relay.js + relay_core/，TS 构建产物）"
   fi
 done
-[ "$status" -eq 0 ] && echo "core 与各适配器一致"
+[ "$status" -eq 0 ] && echo "ts/dist/src 与各适配器一致"
 exit $status

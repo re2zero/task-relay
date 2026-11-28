@@ -19,8 +19,8 @@
 ## 阶段拆解（当前里程碑内，可选）
 
 <!-- 里程碑内部的细粒度步骤；完成就勾选，别攒到会话末尾。
-     每个阶段收尾把发现/错误写进 .relay/findings.md：relay.py note "…"
-     阶段维护命令：relay.py phase add|done|list -->
+     每个阶段收尾把发现/错误写进 .relay/findings.md：relay.js note "…"
+     阶段维护命令：relay.js phase add|done|list -->
 
 - [ ] P1 <本里程碑第一步，一句话可验收>
 - [ ] P1 第一步

@@ -1,0 +1,621 @@
+// runner —— 无人值守执行闭环：轮循开无头会话，认领 → 执行 → 验收 → 熔断。
+//
+// 与交互式接力（会话内交接）共享同一任务账本。runner 给子会话注入
+// RELAY_NO_AUTO=1（排程权归 runner，防双链）与 RELAY_HEADLESS=1（简报按无头
+// 能力降级：无 ToolSearch/跨会话读取工具，接力只走交接文件）。
+//
+// --lanes N 可同时派 N 个无头会话并行认领不同任务；任务互斥由账本租约
+// （tryClaim CAS）保证——文件域冲突要在规划期用 depends 表达。
+// 链锁 .relay/chain.lock 保证全机同时只有一条 runner 链（防双链失控）。
+//
+// L1 自愈（T3）：
+// - 轮级超时：每轮每个子会话 wait(timeout)，超时杀整个进程组；默认 30m，
+//   `.relay/config.json` 的 ``runner.round_timeout_secs`` 覆盖。
+// - 崩溃分离计数：超时/异常终止记入任务 ``crash_count``，与无进展
+//   熔断（stall）各算各的——崩溃轮不推进 stall；连续崩溃轮退避 30s→2m→5m
+//   （``runner.backoff_secs`` 覆盖），单任务累计崩溃 >2 → blocked + 后续轮绕行。
+// - 心跳：每轮结束 touch ``.relay/heartbeat``（L2 watchdog 的确定性判据）。
+// - 预算熔断：每轮在账本 ``budget.used_rounds`` 记一次消耗（跨链持久，watchdog
+//   重启不清零）；``used_rounds >= budget.max_rounds`` → EXIT_BUDGET，优先于
+//   stall 熔断判定。
+
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import * as audit from "./audit.js";
+import * as board from "./board.js";
+import * as constitution from "./constitution.js";
+import * as plan from "./plan.js";
+import { PyFloat, pyJson } from "./pyjson.js";
+import * as st from "./state.js";
+
+export const ROUND_PROMPT_DEFAULT =
+  "先读 .relay/PLAN.md 与 .relay/journal/ 下最新交接文档，按项目接力协议继续推进当前里程碑；" +
+  "完成一个里程碑或判断上下文将满时，立即执行交接三步（更新 PLAN.md、写 HANDOFF 交接文档、登记）。" +
+  "本会话结束前必须完成交接三步。若计划已全部完成：在 .relay/PLAN.md 顶部另起一行写入退出标记" +
+  "（HTML 注释内写 RELAY:EXIT，形如 <!-- RELAY:EXIT -->），并把 .relay/state.json 的 status 置为 done" +
+  "（或运行 relay.js complete）。";
+
+// 无头开新会话贴提示词的预设（与各宿主 profile 的 headless_cmd 一致）
+export const PRESETS: Record<string, string> = {
+  zcode: 'node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "{prompt}" --cwd "{cwd}"',
+  claude: 'cd "{cwd}" && "${CLAUDE_BIN:-claude}" -p "{prompt}"',
+  bitfun: 'cd "{cwd}" && "${BITFUN_BIN:-openbitfun}" exec "{prompt}" --auto',
+};
+
+export const RUN_USAGE =
+  "用法：run [--max N] [--lanes N] [--agent zcode|claude|bitfun|custom] [--once] " +
+  "[--lease 分钟] [--fuse 轮数] [--project 目录]" +
+  "（custom 需 RELAY_AGENT_CMD，{prompt}/{cwd} 占位；轮超时/崩溃退避可在 " +
+  ".relay/config.json 的 runner.round_timeout_secs / runner.backoff_secs 覆盖）";
+
+export const EXIT_DONE = 0;
+export const EXIT_MAX_ROUNDS = 2;
+export const EXIT_NO_PROGRESS = 3;
+export const EXIT_CHAIN_BUSY = 4;
+export const EXIT_BUDGET = 5;
+export const MAX_LANES = 8;
+export const ROUND_TIMEOUT_DEFAULT = 1800;      // 轮级超时（秒）
+export const BACKOFF_DEFAULT: number[] = [30, 120, 300]; // 连续崩溃轮退避
+export const MAX_TASK_CRASHES = 2;              // 单任务崩溃超限 → blocked + 绕行
+
+export class RunUsageError extends Error {}
+
+interface RunOpts {
+  max: number;
+  agent: string | null;
+  once: boolean;
+  lease: number;
+  fuse: number;
+  project: string | null;
+  lanes: number;
+}
+
+export function parseRun(argv: string[]): RunOpts {
+  const opts: RunOpts = { max: 8, agent: null, once: false, lease: 60, fuse: 3, project: null, lanes: 1 };
+  let i = 0;
+  while (i < argv.length) {
+    const a = argv[i];
+    if (a === "--max" && i + 1 < argv.length) {
+      opts.max = Number.parseInt(argv[i + 1], 10); i += 2;
+    } else if (a === "--lanes" && i + 1 < argv.length) {
+      opts.lanes = Number.parseInt(argv[i + 1], 10); i += 2;
+    } else if (a === "--agent" && i + 1 < argv.length) {
+      opts.agent = argv[i + 1]; i += 2;
+    } else if (a === "--once") {
+      opts.once = true; i += 1;
+    } else if (a === "--lease" && i + 1 < argv.length) {
+      opts.lease = Number.parseInt(argv[i + 1], 10); i += 2;
+    } else if (a === "--fuse" && i + 1 < argv.length) {
+      opts.fuse = Number.parseInt(argv[i + 1], 10); i += 2;
+    } else if (a === "--project" && i + 1 < argv.length) {
+      opts.project = argv[i + 1]; i += 2;
+    } else if (/^\d+$/.test(a)) {
+      opts.max = Number.parseInt(a, 10); i += 1; // 兼容 relay-chain.sh 的位置参数
+    } else {
+      throw new RunUsageError(RUN_USAGE);
+    }
+  }
+  if (opts.max < 1 || opts.lanes < 1 || opts.lanes > MAX_LANES) {
+    throw new RunUsageError(RUN_USAGE);
+  }
+  return opts;
+}
+
+export function templateFor(opts: { agent?: string | null }, ctx?: Record<string, any> | null): [string, string] {
+  const prof = (ctx || {}).profile;
+  const profName = prof ? prof.name : null;
+  const agent =
+    opts.agent ||
+    process.env.RELAY_AGENT ||
+    (profName && profName in PRESETS ? profName : null) ||
+    "zcode";
+  const tpl = process.env.RELAY_AGENT_CMD || PRESETS[agent];
+  if (!tpl) {
+    throw new RunUsageError(
+      `未知 RELAY_AGENT: ${agent}（可选 ${Object.keys(PRESETS).sort().join("|")}|custom）`,
+    );
+  }
+  return [tpl, agent];
+}
+
+function fingerprint(state: st.State | null, doc: plan.Doc | null): string {
+  // 无进展指纹：只看任务状态、当前里程碑与计划状态（时间戳/租约不参与）。
+  // 键按 python json.dumps(sort_keys=True) 顺序（ms/status/tasks），比较用。
+  const tasks: Record<string, unknown> = {};
+  for (const t of (doc || {}).tasks || []) tasks[t.id] = t.status;
+  const sorted: Record<string, unknown> = {};
+  for (const k of Object.keys(tasks).sort()) sorted[k] = tasks[k];
+  return JSON.stringify({
+    ms: (state || {}).current_milestone ?? null,
+    status: (state || {}).status ?? null,
+    tasks: sorted,
+  });
+}
+
+function appendRun(rec: Record<string, unknown>): void {
+  const pathname = path.join(st.relayDir(), "runs.jsonl");
+  fs.mkdirSync(path.dirname(pathname), { recursive: true });
+  // python json.dumps(rec, ensure_ascii=False)：分隔符 (", ", ": ")；secs 恒为
+  // float（round(x,1)），0 必须落成 "0.0" 而非 "0"
+  const withFloat = { ...rec, secs: PyFloat.of(Number(rec.secs ?? 0)) };
+  fs.appendFileSync(pathname, pyJson(withFloat) + "\n", "utf-8");
+}
+
+// --------------------------------------------------------------------------- #
+// L1 自愈：配置 / 心跳 / 超时杀进程组 / 崩溃计数 / 预算                        #
+// --------------------------------------------------------------------------- #
+
+function runnerCfg(): Record<string, unknown> {
+  // 读 .relay/config.json 的 runner 段；缺失/损坏按空配置（内置缺省生效）
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(st.relayDir(), "config.json"), "utf-8"));
+    const r = cfg && typeof cfg === "object" ? cfg.runner : null;
+    return r && typeof r === "object" && !Array.isArray(r) ? r : {};
+  } catch {
+    return {};
+  }
+}
+
+function positiveNumber(value: unknown, dflt: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : dflt;
+}
+
+function roundTimeout(cfg: Record<string, unknown>): number {
+  return positiveNumber(cfg.round_timeout_secs, ROUND_TIMEOUT_DEFAULT);
+}
+
+function backoffSchedule(cfg: Record<string, unknown>): number[] {
+  // 崩溃退避序列；非列表/全非法时退回缺省 30s→2m→5m
+  const raw = cfg.backoff_secs;
+  if (!Array.isArray(raw)) return [...BACKOFF_DEFAULT];
+  const secs: number[] = [];
+  for (const x of raw) {
+    const n = Number(x);
+    if (Number.isFinite(n) && n >= 0) secs.push(n);
+  }
+  return secs.length ? secs : [...BACKOFF_DEFAULT];
+}
+
+export function heartbeatTouch(): void {
+  // L2 watchdog 的确定性信号：只 touch mtime，失败不阻断链条
+  try {
+    const pathname = path.join(st.relayDir(), "heartbeat");
+    fs.mkdirSync(path.dirname(pathname), { recursive: true });
+    fs.closeSync(fs.openSync(pathname, "a"));
+    const now = new Date();
+    fs.utimesSync(pathname, now, now);
+  } catch {
+    /* 心跳失败不阻断链条 */
+  }
+}
+
+function killTree(child: ReturnType<typeof spawn>): void {
+  // 杀整个进程组（子会话可能再起子进程）；detached 子会话自成组长，-pid 即其组。
+  // 兜底退化为杀单进程。
+  try {
+    process.kill(-child.pid!, "SIGKILL");
+    return;
+  } catch {
+    /* 组已不存在 */
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    /* 已退出 */
+  }
+}
+
+export interface ExitRec {
+  rec: number | "timeout";
+  crash: boolean;
+}
+
+const SIGNAL_NUMBERS: Record<string, number> = {
+  SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGTERM: 15,
+};
+
+export function waitProc(child: ReturnType<typeof spawn>, timeoutMs: number): Promise<ExitRec> {
+  // 等一轮子会话；返回 {rec, crash}。rec：正常退出为返回码，超时杀进程组记 "timeout"。
+  // 崩溃 = 超时或异常终止（被信号杀死）——与运行了但没干活的 stall 分开计数。
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (rec: number | "timeout", crash: boolean) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({ rec, crash });
+      }
+    };
+    const timer = setTimeout(() => {
+      killTree(child);
+      // 杀完再给 5s 收尸窗口
+      const grace = setTimeout(() => done("timeout", true), 5000);
+      grace.unref?.();
+      child.once("exit", () => done("timeout", true));
+    }, timeoutMs);
+    child.once("exit", (code, signal) => {
+      if (code !== null) {
+        done(code, code < 0);
+      } else if (signal) {
+        done(-(SIGNAL_NUMBERS[signal] ?? 15), true);
+      } else {
+        done(0, false);
+      }
+    });
+    child.once("error", () => done(-1, true));
+  });
+}
+
+function crashTask(taskId: string, exitRec: number | "timeout"): void {
+  // 崩溃结算：计数 + 释放认领；累计崩溃超限 → blocked（后续轮自然绕行）。
+  // 退避由轮循环统一做（按连续崩溃轮次，而不是单任务）。
+  const reason = exitRec === "timeout" ? "轮超时" : `异常退出（${exitRec}）`;
+
+  plan.updatePlan((doc) => {
+    if (!doc) return null;
+    const t = plan.findTask(doc, taskId);
+    if (!t || t.status !== "doing") return null;
+    t.crash_count = (Number.parseInt(String(t.crash_count ?? 0), 10) || 0) + 1;
+    t.claimed_by = null;
+    t.claimed_at = null;
+    t.updated = st.nowIso();
+    const n = t.crash_count;
+    if (n > MAX_TASK_CRASHES) {
+      t.status = "blocked";
+      return `${t.id} ${reason}，累计崩溃 ${n} 次——标记 blocked 绕行；` +
+        `排查后用 task todo ${t.id} 重新入列`;
+    }
+    t.status = "todo";
+    return `${t.id} ${reason}——累计崩溃 ${n}/${MAX_TASK_CRASHES + 1}，释放认领待重试`;
+  }).then((msg) => {
+    if (msg) console.log(`[chain] ${msg}`);
+  });
+}
+
+function budgetState(): [number, number] | null {
+  // [已用轮数, 上限] 或 null（无账本）。used_rounds 跨链持久，watchdog 重启不清零
+  const doc = plan.loadPlan();
+  if (!doc) return null;
+  const b = doc.budget || {};
+  const used = Number.parseInt(String(b.used_rounds ?? 0), 10) || 0;
+  const cap = Number.parseInt(String(b.max_rounds ?? plan.DEFAULT_BUDGET.max_rounds), 10) ||
+    plan.DEFAULT_BUDGET.max_rounds;
+  return [used, cap];
+}
+
+function bumpBudget(): Promise<[number, number] | null> {
+  // 锁内记一轮预算消耗，返回 [used, cap]；无账本返回 null（无预算上限）
+  return plan.updatePlan((doc) => {
+    if (!doc) return null;
+    const b = doc.budget || {};
+    b.used_rounds = (Number.parseInt(String(b.used_rounds ?? 0), 10) || 0) + 1;
+    const cap = Number.parseInt(String(b.max_rounds ?? plan.DEFAULT_BUDGET.max_rounds), 10) ||
+      plan.DEFAULT_BUDGET.max_rounds;
+    doc.budget = b;
+    return [b.used_rounds, cap];
+  });
+}
+
+function budgetExhausted(tag: string): boolean {
+  const state = budgetState();
+  if (state && state[1] > 0 && state[0] >= state[1]) {
+    console.log(`[chain] 预算熔断（${tag}）：已执行 ${state[0]} 轮 ` +
+      `>= budget.max_rounds=${state[1]}，停止（调整账本预算或改计划）`);
+    return true;
+  }
+  return false;
+}
+
+async function claimRound(roundNo: number, lanes: number, lease: number): Promise<[Record<string, string>[], boolean]> {
+  // 锁内回收过期租约并为本轮认领至多 lanes 个任务。返回 [picked, all_done]
+  return plan.updatePlan((doc) => {
+    if (!doc) return [[], false];
+    plan.releaseStaleClaims(doc, lease);
+    const picked: Record<string, string>[] = [];
+    while (picked.length < lanes) {
+      const t = plan.nextActionable(doc, lease);
+      if (!t) break;
+      if ((Number.parseInt(String(t.crash_count ?? 0), 10) || 0) > MAX_TASK_CRASHES) {
+        // 只有人工 task todo 重开才能让 blocked 任务回到 todo：清零崩溃计数再入列
+        t.crash_count = 0;
+      }
+      const holder = `runner-lane${picked.length + 1}-round${roundNo}`;
+      plan.claimTask(t, holder);
+      picked.push({ id: t.id, title: t.title, milestone: t.milestone ?? "" });
+    }
+    const tasks: any[] = doc.tasks || [];
+    return [picked, tasks.length > 0 && tasks.every((t) => t.status === "done")];
+  });
+}
+
+async function runAuditRound(
+  taskId: string, tpl: string, agent: string, timeoutSecs: number, roundNo: number,
+): Promise<[string, string]> {
+  // 起一轮独立审计会话并读结论文件；无有效结论 = FAIL（确定性，不猜）。
+  // 审计轮随所在 runner 轮计入预算（不额外 bump）；结论落 `.relay/audit/<id>-N.md`。
+  const auditRound = await audit.startRound(taskId);
+  if (auditRound === null) return ["fail", "审计轮启动失败：任务已不在账本"];
+  const doc = plan.loadPlan() || {};
+  const task = plan.findTask(doc, taskId) || {};
+  const prompt = audit.buildPrompt(
+    task, constitution.checklist(), audit.gitDirty(st.projectRoot()), auditRound,
+  );
+  const started = Date.now();
+  const exitRec = await audit.runSession(prompt, tpl, agent, timeoutSecs);
+  let [verdict, notes, verdictPath] = audit.readConclusion(taskId, auditRound);
+  if (verdict === null) {
+    verdict = "fail";
+    notes = (notes ? notes + "\n" : "") +
+      `审计会话未产出有效结论（exit=${exitRec}），视为未放行（期望 ${verdictPath}）`;
+  }
+  appendRun({
+    round: roundNo, ts: st.nowIso(), agent: agent || "", task: taskId, exit: exitRec,
+    secs: Math.round((Date.now() - started) / 100) / 10, kind: "audit",
+    audit_round: auditRound, verdict,
+  });
+  console.log(`[chain] ${taskId} 审计第 ${auditRound} 轮：${verdict.toUpperCase()}` +
+    `（exit=${exitRec}，${(Math.round((Date.now() - started) / 100) / 10).toString()}s）`);
+  return [verdict, notes];
+}
+
+async function settleTask(
+  taskId: string, tpl?: string | null, agent?: string | null,
+  timeoutSecs?: number, roundNo?: number,
+): Promise<void> {
+  // 轮后结算：verify → 审计（audit.enabled 时）→ done/打回；done 尾检 cleanup+裸文件。
+  // 验收命令在账本锁外执行（命令可能回调 relay.js，持锁跑子进程会自锁死）；
+  // 审计会话同样在锁外起，结论文件读完后回锁内结算。
+  const doc = plan.loadPlan();
+  if (!doc) return;
+  const t = plan.findTask(doc, taskId);
+  if (!t || t.status !== "doing") return;
+  const [passed] = plan.runVerify(t, st.projectRoot());
+  const result = t.result;
+
+  let verdict: string | null = null;
+  let auditNotes = "";
+  if (passed === true && tpl && audit.enabled()) {
+    if ((t.audit || {}).status === "pass") {
+      verdict = "pass"; // 手动重审已放行，不再重复审计
+    } else {
+      [verdict, auditNotes] = await runAuditRound(taskId, tpl!, agent!, timeoutSecs!, roundNo!);
+    }
+  }
+
+  const [, msg] = await plan.updatePlan((doc2) => {
+    if (!doc2) return [taskId, null];
+    const t2 = plan.findTask(doc2, taskId);
+    if (!t2 || t2.status !== "doing") return [taskId, null];
+    t2.attempts = (Number.parseInt(String(t2.attempts ?? 0), 10) || 0) + 1;
+    t2.claimed_by = null;
+    t2.claimed_at = null;
+    if (result !== null && result !== undefined) t2.result = result;
+    if (passed === null) {
+      t2.status = "todo";
+      return [taskId, `${t2.id} 为手动验收且未确认——释放认领，下轮重试（第 ${t2.attempts} 次尝试）`];
+    }
+    if (!passed) {
+      t2.status = "failed";
+      return [taskId, `${t2.id} 轮后验收失败（failed）`];
+    }
+    if (verdict !== null) {
+      const status = audit.apply(t2, verdict, auditNotes);
+      const rounds = Number.parseInt(String((t2.audit || {}).rounds ?? 0), 10);
+      let msg = `${t2.id} 审计${verdict === "pass" ? "通过" : "打回"}（第 ${rounds} 轮）→ ${status}`;
+      if (status === "todo") msg += "，意见已注入下轮开场简报";
+      else if (status === "blocked") msg += "，已写 .relay/ALERT.md";
+      return [taskId, msg];
+    }
+    t2.status = "done";
+    return [taskId, `${t2.id} 轮后验收通过（done）`];
+  });
+  if (msg) console.log(`[chain] ${msg}`);
+  const doc2 = plan.loadPlan();
+  const t2 = doc2 ? plan.findTask(doc2, taskId) : null;
+  if (t2 && t2.status === "done") {
+    audit.doneTail(t2); // done 结算尾巴：cleanup + 裸文件报告（确定性）
+  }
+}
+
+function exitIfDone(roundNo: number): number | null {
+  try {
+    const planMd = fs.readFileSync(path.join(st.relayDir(), "PLAN.md"), "utf-8");
+    if (planMd.includes("<!-- RELAY:EXIT -->")) {
+      console.log(`[chain] 检测到退出标记，计划完成，共 ${roundNo - 1} 轮`);
+      return EXIT_DONE;
+    }
+  } catch {
+    /* 无 PLAN.md */
+  }
+  if (st.loadState().status === "done") {
+    console.log(`[chain] state.json status=done，计划完成，共 ${roundNo - 1} 轮`);
+    return EXIT_DONE;
+  }
+  return null;
+}
+
+function injectPlaceholder(tpl: string, name: string, varName: string): string {
+  // 把 {name} 收敛成带引号的变量引用；先吃掉占位符两侧的引号。
+  // ``"{prompt}"`` 直接替换成 ``"${RELAY_PROMPT}"``（若只替换花括号，会得到
+  // ``""${RELAY_PROMPT}""``——中间是未加引号的展开，仍会被分词）。
+  for (const q of ['"', "'"]) {
+    tpl = tpl.replaceAll(`${q}{${name}}${q}`, `"\${${varName}}"`);
+  }
+  return tpl.replaceAll(`{${name}}`, `"\${${varName}}"`);
+}
+
+export function renderAgentCmd(tpl: string, prompt: string, cwd: string): [string, Record<string, string>] {
+  // 把 {prompt}/{cwd} 展开为 shell 安全的变量引用；返回 [cmd, extra_env]。
+  // 提示词/路径不进命令行：任务标题、审计意见、宪法条目里的 ``$``、反引号、
+  // 引号、反斜杠都会原样作为单个 argv 传给宿主 CLI。
+  let cmd = injectPlaceholder(tpl, "prompt", "RELAY_PROMPT");
+  cmd = injectPlaceholder(cmd, "cwd", "RELAY_CWD");
+  return [cmd, { RELAY_PROMPT: prompt, RELAY_CWD: cwd }];
+}
+
+function launch(
+  tpl: string, task: Record<string, any> | null, agent: string, roundNo: number, laneNo: number,
+): { child: ReturnType<typeof spawn>; prompt: string } {
+  const body = process.env.RELAY_PROMPT || ROUND_PROMPT_DEFAULT;
+  let taskPart = "";
+  if (task) {
+    taskPart =
+      ` 本轮目标任务：${task.id} ${task.title}` +
+      `（里程碑 ${task.milestone || "-"}）。已为你认领；` +
+      `完成即运行 task verify ${task.id}（手动验收则 task done ${task.id}），` +
+      '关键发现用 note "…" 落盘。';
+    const auditNotes = ((task.audit || {}).notes || "").trim();
+    if ((task.audit || {}).status === "fail" && auditNotes) {
+      taskPart += " 上轮审计打回意见（必须逐条整改并自检）：" + plan.clip(auditNotes, 400);
+    }
+  }
+  const label = laneNo ? `[lane${laneNo}] ` : "";
+  const prompt = `${label}[relay 第${roundNo}轮] ${body}${taskPart}`;
+  const [cmd, extraEnv] = renderAgentCmd(tpl, prompt, st.projectRoot());
+  const env = { ...process.env, ...extraEnv };
+  env.RELAY_NO_AUTO = "1";  // 子会话别再自行排程——链条由 runner 拥有
+  env.RELAY_HEADLESS = "1"; // 无头会话没有 ToolSearch/跨会话读取，简报按文件接力降级
+  const child = spawn("/bin/sh", ["-c", cmd], {
+    cwd: st.projectRoot(),
+    env,
+    detached: process.platform !== "win32",
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  return { child, prompt };
+}
+
+export async function cmdRun(argv: string[], ctx?: Record<string, any> | null): Promise<number> {
+  const opts = parseRun(argv);
+  if (opts.project) process.env.RELAY_PROJECT_DIR = opts.project;
+  const [tpl, agent] = templateFor(opts, ctx);
+  const maxRounds = opts.max;
+  const lanes = opts.lanes;
+
+  // 链锁：全机同时只允许一条 runner 链，防交接后重复拉起双链失控
+  if (!st.tryFileLock("chain.lock")) {
+    console.log("[chain] 已有无人值守链在运行（chain.lock 被占），本条不启动以防双链。");
+    return EXIT_CHAIN_BUSY;
+  }
+
+  try {
+    const cfg = runnerCfg();
+    const timeout = roundTimeout(cfg);
+    const backoff = backoffSchedule(cfg);
+
+    const multi = lanes > 1;
+    console.log(`[chain] 执行器启动（宿主 ${agent}，上限 ${maxRounds} 轮，` +
+      `并行 ${lanes} lane，无进展熔断 ${opts.fuse} 轮，轮超时 ${timeout}s）`);
+    heartbeatTouch();
+
+    let prevFp: string | null = null;
+    let stall = 0;
+    let crashStreak = 0;
+    for (let i = 1; i <= maxRounds; i++) {
+      const done = exitIfDone(i);
+      if (done !== null) return done;
+      if (budgetExhausted("启动前")) return EXIT_BUDGET;
+
+      const [picked, allDone] = await claimRound(i, lanes, opts.lease);
+      if (allDone) {
+        const doc = plan.loadPlan();
+        const n = (doc?.tasks || []).length;
+        console.log(`[chain] 任务账本全部完成（${n}/${n} done）——计划完成`);
+        return EXIT_DONE;
+      }
+
+      interface ProcItem { child: ReturnType<typeof spawn>; task: Record<string, any> | null; exit: ExitRec | null }
+      const procs: ProcItem[] = [];
+      for (let k = 0; k < picked.length; k++) {
+        const { child } = launch(tpl, picked[k], agent, i, multi ? k + 1 : 0);
+        procs.push({ child, task: picked[k], exit: null });
+      }
+      if (!picked.length) {
+        // 无账本/无可认领任务：单会话纯里程碑推进轮
+        const { child } = launch(tpl, null, agent, i, 0);
+        procs.push({ child, task: null, exit: null });
+      }
+      const label = procs.filter((it) => it.task)
+        .map((it) => `${it.task!.id} ${it.task!.title}`).join("；") || "（无任务，里程碑推进）";
+      console.log(`[chain] 第 ${i}/${maxRounds} 轮（宿主 ${agent}，${procs.length} 会话）：${label}`);
+
+      const t0 = Date.now();
+      let crashed = 0;
+      for (const item of procs) {
+        item.exit = await waitProc(item.child, timeout * 1000);
+        if (item.exit.crash) crashed += 1;
+      }
+      for (const item of procs) {
+        const task = item.task;
+        appendRun({
+          round: i, ts: st.nowIso(), agent,
+          task: task ? task.id : null, exit: item.exit!.rec,
+          secs: Math.round((Date.now() - t0) / 100) / 10,
+        });
+        if (!task) continue;
+        if (item.exit!.crash) {
+          crashTask(task.id, item.exit!.rec);
+        } else {
+          await settleTask(task.id, tpl, agent, timeout, i);
+        }
+      }
+      try {
+        board.refresh(); // 结算侧刷新看板（失败不阻断）
+      } catch {
+        /* 看板失败不阻断 */
+      }
+      heartbeatTouch(); // 每轮结束 touch 心跳，L2 watchdog 以此判活
+
+      const budget = await bumpBudget();
+      if (budget && budget[1] > 0 && budget[0] >= budget[1]) {
+        console.log(`[chain] 预算熔断（轮尾）：已执行 ${budget[0]} 轮 ` +
+          `>= budget.max_rounds=${budget[1]}，停止（调整账本预算或改计划）`);
+        return EXIT_BUDGET; // 预算熔断优先于 stall 熔断判断
+      }
+
+      const state = st.loadState();
+      const fp = fingerprint(state, plan.loadPlan());
+      const progressed = fp !== prevFp;
+      if (progressed) prevFp = fp;
+      if (crashed) {
+        crashStreak += 1;
+        console.log(`[chain] 本轮 ${crashed} 个会话崩溃（连续第 ${crashStreak} 轮）` +
+          "——崩溃独立计数，不计入无进展熔断");
+        // 崩溃轮跳过 stall 判断：崩溃有 crash_count/blocked 上限兜底
+      } else {
+        crashStreak = 0;
+        if (progressed) {
+          stall = 0;
+        } else {
+          stall += 1;
+          console.log(`[chain] 无进展第 ${stall}/${opts.fuse} 轮`);
+        }
+        if (stall >= opts.fuse) {
+          console.log(`[chain] 连续 ${stall} 轮无进展，熔断停止` +
+            "（任务账本无变化，最新交接见 .relay/journal/）");
+          return EXIT_NO_PROGRESS;
+        }
+      }
+      if (opts.once) {
+        console.log("[chain] --once 单轮执行完毕");
+        return EXIT_DONE;
+      }
+      if (crashed && i < maxRounds && backoff.length) {
+        const delay = backoff[Math.min(crashStreak, backoff.length) - 1];
+        if (delay > 0) {
+          console.log(`[chain] 崩溃退避 ${delay}s 后进入第 ${i + 1} 轮`);
+          await new Promise((r) => setTimeout(r, delay * 1000));
+        }
+      }
+    }
+
+    console.log(`[chain] 达到最大轮数 ${maxRounds}，熔断停止（计划未完成，最新交接见 .relay/journal/）`);
+    return EXIT_MAX_ROUNDS;
+  } finally {
+    st.releaseFileLock("chain.lock");
+  }
+}
+
+// spawnSync 保留给 audit 的 cleanup 用（同形状）
+export const _spawnSync = spawnSync;

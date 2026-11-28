@@ -1,0 +1,17 @@
+{
+  "name": "session-relay",
+  "private": true,
+  "type": "module",
+  "description": "Agent 自动任务管理器（TS 内核）：任务规划 → 自动完成 → 会话接力",
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test \"dist/test/\"*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

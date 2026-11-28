@@ -1,14 +1,14 @@
 # pi / omp 适配（扩展式）
 
 pi 与 omp 没有声明式 `hooks.json`，只有扩展 API（`pi.on(event, handler)`）。本适配器用一个
-TS 扩展把宿主事件翻译成 `relay.py hook <event>`，从而复用 core 的同一套逻辑。
+TS 扩展把宿主事件翻译成 `relay.js hook <event>`，从而复用 core 的同一套逻辑。
 
 ## 安装
 
 ```bash
 cp relay.ts ~/.pi/agent/extensions/relay.ts    # pi
 cp relay.ts ~/.omp/agent/extensions/relay.ts   # omp
-export RELAY_CLI=/abs/path/to/session-relay/core/relay.py   # 写进 shell profile
+export RELAY_CLI=/abs/path/to/session-relay/ts/dist/src/relay.js   # 写进 shell profile
 ```
 
 `RELAY_CLI` 也可以直接写死成绝对路径；未设置时扩展全程静默（不影响宿主）。

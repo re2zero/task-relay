@@ -8,3 +8,4 @@ dist/
 .relay/work/
 .relay/chain.log
 .relay/watchdog.log
+node_modules/

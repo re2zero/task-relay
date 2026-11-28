@@ -14,7 +14,7 @@ description: Agent 自动任务管理：任务规划（.relay/plan.json 任务�
   PLAN.md                 计划层人读视图：目标、决策与死路为散文；里程碑/任务看板由命令渲染
   plan.json               任务真相：任务/依赖/验收命令/认领租约（task 命令维护）
   findings.md             证据层：append-only 的发现/错误/命令输出摘要（磁盘工作记忆）
-  state.json              机读会话账本（由 relay.py 维护，勿手改除非关 strict_stop）
+  state.json              机读会话账本（由 relay.js 维护，勿手改除非关 strict_stop）
   journal/HANDOFF-NNN.md  每会话一篇的交接文档，编号递增，最新为准
   runs.jsonl              无人值守执行器逐轮日志
 ```
@@ -26,18 +26,18 @@ description: Agent 自动任务管理：任务规划（.relay/plan.json 任务�
 3. **收尾（交接三步，必做）**：
    1. 更新 `.relay/PLAN.md`：勾里程碑、刷新「当前焦点/下一步精确动作」；
    2. 写 `.relay/journal/HANDOFF-NNN.md`（编号 = 上一会话 +1；模板见下；**写入前先用 git status/diff 或重跑关键命令验证，禁止凭记忆写结论**）；
-   3. 登记：`python3 <relay.py> handoff`（脚本领路径见「脚本速查」）。
+   3. 登记：`node <relay.js> handoff`（脚本领路径见「脚本速查」）。
    - strict_stop 开启时，不登记就结束会话会被 Stop 钩子拦回执行这三步。
 4. **接力**：新会话开场注入简报后，读最新 HANDOFF，从「下一步精确动作」直接续作 → 用不超过三行向用户汇报「上次到哪、本次做什么、第一个动作」→ 直接开干，**不重新调查已定事项**。
 
 ## 任务账本（有 plan.json 时的工作方式）
 
 ```bash
-python3 <relay.py> next-task              # 依赖解析出的下一个可做任务 + 领取指引
-python3 <relay.py> task claim T1          # 认领（租约防并发会话重复做）
-python3 <relay.py> task verify T1         # shell 验收：过→done，败→failed（自动重试≤2）
-python3 <relay.py> task add "标题" --verify "命令"   # 建任务；手动验收则不加 --verify
-python3 <relay.py> task done|blocked|todo T1
+node <relay.js> next-task              # 依赖解析出的下一个可做任务 + 领取指引
+node <relay.js> task claim T1          # 认领（租约防并发会话重复做）
+node <relay.js> task verify T1         # shell 验收：过→done，败→failed（自动重试≤2）
+node <relay.js> task add "标题" --verify "命令"   # 建任务；手动验收则不加 --verify
+node <relay.js> task done|blocked|todo T1
 ```
 
 - 验收命令是「完成」的硬定义：**优先给可执行的验收**（测试/编译/lint），给不出就手动验收——必须先给证据再 `task done`。
@@ -67,7 +67,7 @@ python3 <relay.py> task done|blocked|todo T1
 
 `handoff` 登记的输出**含「【自动接力】」时**，按其中给出的通道续链，不要等用户指示。通道由宿主能力决定：
 
-- **Claude Code（headless）**：无调度器工具——按指引运行 `python3 <relay.py> run --once`（或 core/relay-chain.sh）无头开新会话续作；无法运行时请用户开新会话说「接力」。
+- **Claude Code（headless）**：无调度器工具——按指引运行 `node <relay.js> run --once`（或 core/relay-chain.sh）无头开新会话续作；无法运行时请用户开新会话说「接力」。
 - **皆无（manual）**：按指引请用户开新会话说「接力」。
 - **防重**：仅当 handoff 输出含【自动接力】才行动——防重位由脚本维护（handoff 置位、新会话开场自动清除），不要凭记忆重复排程；跑在无人值守 `run` 循环里时（环境有 RELAY_NO_AUTO=1）不要自行排程，链条归 runner。
 - 计划完成（status=done）后不再续链；用户可用 `/relay auto off` 关闭、`/relay auto delay N` 调整间隔。
@@ -75,7 +75,7 @@ python3 <relay.py> task done|blocked|todo T1
 ## 无人值守执行闭环
 
 ```bash
-python3 <relay.py> run --max 8        # 认领→开无头会话执行→轮后验收→下一轮
+node <relay.js> run --max 8        # 认领→开无头会话执行→轮后验收→下一轮
 ```
 
 退出条件：任务账本全部 done / PLAN.md 顶部 `<!-- RELAY:EXIT -->` / state.json done / 最大轮数 / 连续 3 轮任务账本无变化（熔断）。逐轮日志 `.relay/runs.jsonl`。`relay-chain.sh` 是它的兼容入口。
@@ -107,18 +107,18 @@ python3 <relay.py> run --max 8        # 认领→开无头会话执行→轮后�
 
 ## 脚本速查
 
-钩子注入的简报里带有 `relay.py` 绝对路径；找不到时在插件安装缓存中定位：
+钩子注入的简报里带有 `relay.js` 绝对路径；找不到时在插件安装缓存中定位：
 
 ```bash
-SR=$(find ~/.claude/plugins ~/.zcode/cli/plugins/cache -path "*session-relay*/scripts/relay.py" 2>/dev/null | sort | tail -1)
-python3 "$SR" init|status|next|handoff|skip|milestone M2|complete
-python3 "$SR" note "发现（带证据）"        # 追加 findings
-python3 "$SR" task add|list|done|blocked|todo|claim|verify   # 任务账本
-python3 "$SR" next-task                    # 下一个可执行任务
-python3 "$SR" phase add|done|list          # 阶段（有账本时等价 task）
-python3 "$SR" migrate                      # 旧 PLAN.md → plan.json（一次性）
-python3 "$SR" run --max 8                  # 无人值守执行闭环
-python3 "$SR" digest                       # 打印轻量锚点（无钩子宿主可用）
+SR=$(find ~/.claude/plugins ~/.zcode/cli/plugins/cache -path "*session-relay*/scripts/relay.js" 2>/dev/null | sort | tail -1)
+node "$SR" init|status|next|handoff|skip|milestone M2|complete
+node "$SR" note "发现（带证据）"        # 追加 findings
+node "$SR" task add|list|done|blocked|todo|claim|verify   # 任务账本
+node "$SR" next-task                    # 下一个可执行任务
+node "$SR" phase add|done|list          # 阶段（有账本时等价 task）
+node "$SR" migrate                      # 旧 PLAN.md → plan.json（一次性）
+node "$SR" run --max 8                  # 无人值守执行闭环
+node "$SR" digest                       # 打印轻量锚点（无钩子宿主可用）
 ```
 
 - `init` 初始化计划（`/relay init` 同效）；`skip` 声明本会话与计划无关；

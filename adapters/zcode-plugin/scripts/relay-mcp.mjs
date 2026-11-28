@@ -3,11 +3,11 @@
 // relay-mcp —— session-relay 的 Node MCP 控制面（零依赖单文件，无构建步骤）。
 //
 // 定位（与 trellis 对齐后的取舍）：本服务器只是「结构化工具壳」——每个工具
-// spawn 同目录下已验证的 relay.py（Python 内核），自己不做任何业务逻辑；
-// 无头会话 / CLI 场景继续走 Bash 直调 relay.py，不受本文件影响。
+// spawn 同目录下已验证的 relay.js（TS 内核），自己不做任何业务逻辑；
+// 无头会话 / CLI 场景继续走 Bash 直调 relay.js，不受本文件影响。
 //
 // 为什么值得存在：
-// - 会话内模型不再需要 `find ~/.zcode/... 定位 relay.py` 的脆弱 fallback；
+// - 会话内模型不再需要 `find ~/.zcode/... 定位 relay.js` 的脆弱 fallback；
 // - ZCode 安装插件时会把 command "node" 改写为自家内置 runtime（实证
 //   android-emulator：/opt/ZCode/zcode __zcode-plugin-host），无 nvm PATH 之虞；
 // - 工具带 JSON Schema，模型调用不再拼 shell 字符串。
@@ -22,23 +22,22 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const RELAY_PY = path.join(HERE, "relay.py");
-const SERVER_INFO = { name: "relay", version: "0.9.0" };
+const RELAY_JS = path.join(HERE, "relay.js");
+const SERVER_INFO = { name: "relay", version: "0.10.0" };
 const PROTOCOL_VERSION = "2024-11-05";
 
 // --------------------------------------------------------------------------- #
-// python3 解析：优先系统级绝对路径（GUI 启动的 PATH 可能不含 nvm 等）
+// node 解析：本 MCP 由宿主的 node runtime 拉起（ZCode 会把插件 mcpServers 的
+// command:"node" 改写为内置 runtime），process.execPath 即可用 node——
+// 不走 PATH，GUI 启动的 nvm 风险随之消除。
 // --------------------------------------------------------------------------- #
-function resolvePython() {
-  for (const cand of ["/usr/bin/python3", "/usr/local/bin/python3"]) {
-    if (existsSync(cand)) return cand;
-  }
-  return "python3";
+function resolveNode() {
+  return process.execPath;
 }
 
 // --------------------------------------------------------------------------- #
 // 工具表：name → { description, inputSchema, run(args, ctx) }                  #
-// run 返回 { text, timeoutMs?, isError? }；实现一律 shell 出 relay.py。        #
+// run 返回 { text, timeoutMs?, isError? }；实现一律 shell 出 relay.js。        #
 // --------------------------------------------------------------------------- #
 
 const str = { type: "string" };
@@ -158,7 +157,7 @@ const TOOLS = {
 };
 
 // --------------------------------------------------------------------------- #
-// relay.py 执行                                                                #
+// relay.js 执行                                                                #
 // --------------------------------------------------------------------------- #
 
 const MAX_TEXT = 50_000;
@@ -167,9 +166,9 @@ function runRelay(argv, cwd, timeoutMs) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(resolvePython(), [RELAY_PY, "--profile", "zcode", ...argv], {
+      child = spawn(resolveNode(), [RELAY_JS, "--profile", "zcode", ...argv], {
         cwd,
-        // 钉死项目根：relay.py 的 project_root() 环境变量优先于 cwd，
+        // 钉死项目根：relay.js 的 project_root() 环境变量优先于 cwd，
         // 继承到的 ZCODE_PROJECT_DIR 可能指向别的项目（宿主多开场景）。
         env: { ...process.env, ZCODE_PROJECT_DIR: cwd },
         stdio: ["ignore", "pipe", "pipe"],
@@ -189,19 +188,19 @@ function runRelay(argv, cwd, timeoutMs) {
     child.stderr.on("data", (d) => (err += d));
     child.on("error", (e) => {
       clearTimeout(timer);
-      resolve({ isError: true, text: `无法启动 relay.py（${e.message}）——插件缓存损坏？重装插件可修复。` });
+      resolve({ isError: true, text: `无法启动 relay.js（${e.message}）——插件缓存损坏？重装插件可修复。` });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
       if (killed) {
-        resolve({ isError: true, text: `relay.py ${argv.join(" ")} 超时被杀（>${timeoutMs / 1000}s）。验收命令若真需这么久，请在 Bash 里前台跑并手动 task done 附证据。` });
+        resolve({ isError: true, text: `relay.js ${argv.join(" ")} 超时被杀（>${timeoutMs / 1000}s）。验收命令若真需这么久，请在 Bash 里前台跑并手动 task done 附证据。` });
         return;
       }
       let text = (out || err || "").trim();
       if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT) + "\n…（输出过长已截断）";
       resolve({
         isError: code !== 0 && !out,
-        text: text || `（relay.py 退出码 ${code}，无输出）`,
+        text: text || `（relay.js 退出码 ${code}，无输出）`,
       });
     });
   });
@@ -216,7 +215,7 @@ async function callTool(name, args) {
   if (!existsSync(path.join(cwd, ".relay"))) {
     return {
       isError: true,
-      text: `${cwd} 下没有 .relay/——先让模型在项目根运行 relay.py init（或 /relay init）建立接力，再用本工具。`,
+      text: `${cwd} 下没有 .relay/——先让模型在项目根运行 relay.js init（或 /relay init）建立接力，再用本工具。`,
     };
   }
   return runRelay(payload, cwd, tool.timeoutMs);
@@ -280,4 +279,4 @@ rl.on("line", (line) => {
   // 无 id 的 notification（initialized 等）静默
 });
 
-process.stderr.write(`[relay-mcp] 就绪：${Object.keys(TOOLS).length} 工具，内核 ${RELAY_PY}\n`);
+process.stderr.write(`[relay-mcp] 就绪：${Object.keys(TOOLS).length} 工具，内核 ${RELAY_JS}\n`);

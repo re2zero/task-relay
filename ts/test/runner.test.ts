@@ -1,0 +1,149 @@
+// runner —— 无人值守执行闭环：解析/模板渲染/链锁/预算/熔断/mock agent 全轮。
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import * as runner from "../src/relay_core/runner.js";
+import * as plan from "../src/relay_core/plan.js";
+import * as st from "../src/relay_core/state.js";
+import { setupProject, writeRelayFile, readRelayFile, cleanupEnv } from "./helpers.js";
+
+beforeEach(() => {
+  setupProject();
+  delete process.env.RELAY_AGENT_CMD;
+  delete process.env.RELAY_AGENT;
+  delete process.env.RELAY_PROMPT;
+});
+
+function seedPlan(tasks: Record<string, unknown>[] = []): plan.Doc {
+  const doc = plan.newPlanDoc("runner 演练");
+  for (const t of tasks) plan.addTask(doc, String(t.title ?? "任务"), null, t.verify as string | undefined);
+  plan.savePlan(doc);
+  return doc;
+}
+
+test("parseRun：缺省/选项/位置参数/非法", () => {
+  assert.deepEqual(runner.parseRun([]), { max: 8, agent: null, once: false, lease: 60, fuse: 3, project: null, lanes: 1 });
+  assert.equal(runner.parseRun(["5"]).max, 5); // 位置参数（relay-chain.sh 兼容）
+  assert.equal(runner.parseRun(["--lanes", "3"]).lanes, 3);
+  assert.equal(runner.parseRun(["--once"]).once, true);
+  assert.throws(() => runner.parseRun(["--nope"]), runner.RunUsageError);
+  assert.throws(() => runner.parseRun(["--lanes", "9"]), runner.RunUsageError); // > MAX_LANES
+  assert.throws(() => runner.parseRun(["--max", "0"]), runner.RunUsageError);
+});
+
+test("renderAgentCmd：占位符收敛为环境变量单 argv（防注入）", () => {
+  const tpl = 'node "cli.cjs" -p "{prompt}" --cwd "{cwd}"';
+  const [cmd, env] = runner.renderAgentCmd(tpl, '标题 `$(`rm)` "引号" \\斜杠', "/x/y");
+  assert.equal(cmd, 'node "cli.cjs" -p "${RELAY_PROMPT}" --cwd "${RELAY_CWD}"');
+  assert.equal(env.RELAY_PROMPT, '标题 `$(`rm)` "引号" \\斜杠'); // 原样注入 env，不经 shell 解析
+  assert.equal(env.RELAY_CWD, "/x/y");
+  // 无引号占位符同样收敛
+  const [cmd2] = runner.renderAgentCmd("run {prompt} {cwd}", "p", "c");
+  assert.equal(cmd2, 'run "${RELAY_PROMPT}" "${RELAY_CWD}"');
+});
+
+test("templateFor：预设/环境覆盖/未知报错", () => {
+  const [tpl1, a1] = runner.templateFor({}, { profile: { name: "zcode" } });
+  assert.equal(a1, "zcode");
+  assert.ok(tpl1.includes("zcode.cjs"));
+  process.env.RELAY_AGENT_CMD = 'true "{prompt}"';
+  const [tpl2, a2] = runner.templateFor({}, { profile: { name: "zcode" } });
+  assert.equal(tpl2, 'true "{prompt}"');
+  assert.equal(a2, "zcode");
+  delete process.env.RELAY_AGENT_CMD;
+  process.env.RELAY_AGENT = "custom";
+  assert.throws(() => runner.templateFor({}, null), /未知 RELAY_AGENT/);
+});
+
+test("cmdRun：链锁互斥（第二链 EXIT_CHAIN_BUSY）", async () => {
+  assert.equal(st.tryFileLock("chain.lock"), true);
+  const rc = await runner.cmdRun([], null);
+  assert.equal(rc, runner.EXIT_CHAIN_BUSY);
+  st.releaseFileLock("chain.lock");
+});
+
+test("cmdRun：EXIT 标记优先（零轮退出）", async () => {
+  writeRelayFile("PLAN.md", "# 计划\n<!-- RELAY:EXIT -->\n");
+  process.env.RELAY_AGENT_CMD = "true";
+  const rc = await runner.cmdRun(["--once"], null);
+  assert.equal(rc, runner.EXIT_DONE);
+});
+
+test("cmdRun：预算熔断（used>=max，启动前判）", async () => {
+  seedPlan([{ title: "任务", verify: "true" }]);
+  const doc = plan.loadPlan()!;
+  doc.budget.used_rounds = doc.budget.max_rounds;
+  plan.savePlan(doc);
+  process.env.RELAY_AGENT_CMD = "true";
+  const rc = await runner.cmdRun([], null);
+  assert.equal(rc, runner.EXIT_BUDGET);
+});
+
+test("cmdRun：mock agent 全轮闭环（verify 过 → done → EXIT_DONE）", async () => {
+  seedPlan([{ title: "真任务", verify: "true" }]);
+  process.env.RELAY_AGENT_CMD = "true";
+  const rc = await runner.cmdRun(["--max", "4"], null);
+  assert.equal(rc, runner.EXIT_DONE);
+  const doc = plan.loadPlan()!;
+  assert.equal(doc.tasks[0].status, "done");
+  assert.equal(doc.budget.used_rounds, 1);
+  // 心跳与逐轮日志落地
+  assert.ok(fs.existsSync(path.join(st.relayDir(), "heartbeat")));
+  const runs = readRelayFile("runs.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(runs.some((r) => r.task === "T1" && r.exit === 0));
+  // 链锁用后释放
+  assert.ok(!fs.existsSync(path.join(st.relayDir(), "chain.lock")));
+});
+
+test("cmdRun：验收失败 → failed（不再认领，--max 1 退 EXIT_MAX_ROUNDS）", async () => {
+  seedPlan([{ title: "坏任务", verify: "false" }]);
+  process.env.RELAY_AGENT_CMD = "true";
+  const rc = await runner.cmdRun(["--max", "1"], null);
+  assert.equal(rc, runner.EXIT_MAX_ROUNDS);
+  assert.equal(plan.loadPlan()!.tasks[0].status, "failed");
+});
+
+test("cmdRun：手动验收未确认 → 释放重试", async () => {
+  seedPlan([{ title: "手动任务" }]); // 无 --verify
+  process.env.RELAY_AGENT_CMD = "true";
+  await runner.cmdRun(["--max", "1"], null);
+  const t = plan.loadPlan()!.tasks[0];
+  assert.equal(t.status, "todo");
+  assert.equal(t.claimed_by, null);
+  assert.equal(t.attempts, 1);
+});
+
+test("cmdRun：轮超时 → 崩溃计数 + 退避可配 0", async () => {
+  seedPlan([{ title: "慢任务", verify: "true" }]);
+  writeRelayFile("config.json", JSON.stringify({
+    runner: { round_timeout_secs: 1, backoff_secs: [0] },
+  }));
+  process.env.RELAY_AGENT_CMD = "sleep 30";
+  const rc = await runner.cmdRun(["--max", "1"], null);
+  assert.equal(rc, runner.EXIT_MAX_ROUNDS);
+  const t = plan.loadPlan()!.tasks[0];
+  assert.equal(t.status, "todo"); // 崩溃 <3 次 → 释放回 todo
+  assert.equal(t.crash_count, 1);
+  assert.equal(t.claimed_by, null);
+});
+
+test("cmdRun：无账本纯里程碑轮 + 无进展熔断", async () => {
+  // 无 plan.json：单会话推进轮，fingerprint 恒定 → fuse 触发
+  process.env.RELAY_AGENT_CMD = "true";
+  const rc = await runner.cmdRun(["--max", "8", "--fuse", "2"], null);
+  assert.equal(rc, runner.EXIT_NO_PROGRESS);
+});
+
+test("cmdRun：崩溃计数超限 → blocked 绕行", async () => {
+  seedPlan([{ title: "必崩任务", verify: "true" }]);
+  writeRelayFile("config.json", JSON.stringify({
+    runner: { round_timeout_secs: 1, backoff_secs: [0] },
+  }));
+  process.env.RELAY_AGENT_CMD = "sleep 30";
+  const rc = await runner.cmdRun(["--max", "4"], null);
+  assert.equal(rc, runner.EXIT_MAX_ROUNDS);
+  const t = plan.loadPlan()!.tasks[0];
+  assert.equal(t.status, "blocked");
+  assert.ok(t.crash_count > runner.MAX_TASK_CRASHES);
+});

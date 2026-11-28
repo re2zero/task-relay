@@ -5,9 +5,9 @@
         "hooks": [
           {
             "type": "process",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.js",
               "--profile",
               "zcode",
               "hook",
@@ -24,9 +24,9 @@
         "hooks": [
           {
             "type": "process",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.js",
               "--profile",
               "zcode",
               "hook",
@@ -43,9 +43,9 @@
         "hooks": [
           {
             "type": "process",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.js",
               "--profile",
               "zcode",
               "hook",
@@ -63,9 +63,9 @@
         "hooks": [
           {
             "type": "process",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.js",
               "--profile",
               "zcode",
               "hook",
@@ -82,9 +82,9 @@
         "hooks": [
           {
             "type": "process",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/relay.js",
               "--profile",
               "zcode",
               "hook",

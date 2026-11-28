@@ -37,7 +37,7 @@
 
   <rect x="90" y="200" width="500" height="66" rx="8" class="core"/>
   <text x="340" y="224" text-anchor="middle" class="h1">core/（宿主无关规范源）</text>
-  <text x="340" y="246" text-anchor="middle" class="s">PROTOCOL.md 协议 · relay.py 账本+钩子 · relay-chain.sh 无头链</text>
+  <text x="340" y="246" text-anchor="middle" class="s">PROTOCOL.md 协议 · relay.js 账本+钩子 · relay-chain.sh 无头链</text>
 
   <line x1="340" y1="266" x2="340" y2="296" stroke="#4a8f4a" stroke-width="1.5"/>
 

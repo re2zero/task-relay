@@ -10,11 +10,15 @@
 #   6) watchdog：status / dry-run 判活 / 真实拉链 / 额度用尽 ALERT / reset
 #   7) 自清理并打印汇总；任一断言失败即退出非零（验收命令带 pipefail，尾管道不吞失败）
 #
-# 用法：bash tests/e2e_pipeline.sh
+# 用法：bash tests/e2e_pipeline.sh（0.10.0 起仅 TS 引擎；E2E_ENGINE 同义）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RELAY="$ROOT/core/relay.py"
+ENGINE="${1:-${E2E_ENGINE:-ts}}"
+case "$ENGINE" in
+    ts) RELAY_CMD=(node "$ROOT/ts/dist/src/relay.js") ;;
+    *) printf '未知引擎：%s（0.10.0 起仅 ts，python 内核已退役）\n' "$ENGINE" >&2; exit 1 ;;
+esac
 LAB="$(mktemp -d "${TMPDIR:-/tmp}/relay-e2e.XXXXXX")"
 PASS=0
 SPAWNED_PID=""
@@ -40,23 +44,19 @@ relay() {
     env -u CLAUDE_SESSION_ID -u ZCODE_SESSION_ID \
         RELAY_PROJECT_DIR="$LAB" ZCODE_PROJECT_DIR="$LAB" \
         CLAUDE_PROJECT_DIR="$LAB" PROJECT_DIR="$LAB" \
-        python3 "$RELAY" "$@"
+        "${RELAY_CMD[@]}" "$@"
 }
 
 plan_status() {
-    python3 - "$LAB/.relay/plan.json" "$1" <<'PY'
-import json, sys
-doc = json.load(open(sys.argv[1], encoding="utf-8"))
-print(next(t for t in doc["tasks"] if t["id"] == sys.argv[2])["status"])
-PY
+    node -e 'const d=require(process.argv[1]);
+console.log(d.tasks.find(t=>t.id===process.argv[2]).status)' \
+        "$LAB/.relay/plan.json" "$1"
 }
 
 budget() {
-    python3 - "$LAB/.relay/plan.json" "$1" <<'PY'
-import json, sys
-doc = json.load(open(sys.argv[1], encoding="utf-8"))
-print((doc.get("budget") or {}).get(sys.argv[2], 0))
-PY
+    node -e 'const d=require(process.argv[1]);
+console.log((d.budget||{})[process.argv[2]]||0)' \
+        "$LAB/.relay/plan.json" "$1"
 }
 
 wait_chain_idle() {
@@ -162,11 +162,9 @@ EOF
 export RELAY_NO_AUTO=1
 out="$(relay handoff)"
 has "$out" "交接已登记" "handoff 登记"
-python3 - "$LAB/.relay/state.json" <<'PY' || die "state.json 未记录交接文档"
-import json, sys
-s = json.load(open(sys.argv[1], encoding="utf-8"))["sessions"][-1]
-assert s["status"] == "done" and (s.get("handoff") or "").endswith("HANDOFF-001.md"), s
-PY
+node -e 'const s=require(process.argv[1]).sessions.at(-1);
+process.exit(s.status==="done"&&(s.handoff||"").endsWith("HANDOFF-001.md")?0:1)' \
+    "$LAB/.relay/state.json" || die "state.json 未记录交接文档"
 ok "state.json 记录交接文档"
 
 echo "== [6/7] watchdog 判活 / 拉链 / ALERT / reset =="
@@ -201,14 +199,10 @@ wait_chain_idle || die "拉起的 mock 链未在 10s 内结束"
 ok "拉起的 mock 链已结束"
 
 relay watchdog reset >/dev/null
-python3 - "$LAB/.relay/plan.json" <<'PY'
-import json, sys
-path = sys.argv[1]
-doc = json.load(open(path, encoding="utf-8"))
-doc.setdefault("budget", {})["max_restarts"] = 3
-doc["budget"]["used_restarts"] = 3
-json.dump(doc, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-PY
+node -e 'const fs=require("fs");const p=process.argv[1];
+const d=JSON.parse(fs.readFileSync(p,"utf-8"));
+d.budget=d.budget||{};d.budget.max_restarts=3;d.budget.used_restarts=3;
+fs.writeFileSync(p,JSON.stringify(d,null,2))' "$LAB/.relay/plan.json"
 rm -f "$LAB/.relay/heartbeat"
 out="$(relay watchdog check)"
 has "$out" "ALERT" "重启额度用尽 → ALERT"
@@ -229,4 +223,4 @@ has "$out" "OnUnitActiveSec=5min" "watchdog install dry-run 生成 timer"
 has "$out" "Environment=PATH=" "unit 携带 PATH（node 解析）"
 
 echo "== [7/7] 演练完成 =="
-printf '\nE2E 结果：%d 项通过，0 失败（临时 lab 已自清理）\n' "$PASS"
+printf '\nE2E 结果（引擎 %s）：%d 项通过，0 失败（临时 lab 已自清理）\n' "$ENGINE" "$PASS"

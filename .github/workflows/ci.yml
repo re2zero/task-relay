@@ -6,19 +6,23 @@ on:
   pull_request:
 
 jobs:
-  test:
+  ts:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ["3.10", "3.12"]
+        node: ["18", "22"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: ${{ matrix.python }}
-      - name: 同步 core → adapters
-        run: bash tools/sync-core.sh
-      - name: 同步一致性校验
-        run: bash tools/sync-core.sh --check
-      - name: 测试（黄金回放 + 任务账本 + runner + 契约）
-        run: python3 -m unittest discover -s tests -v
+          node-version: ${{ matrix.node }}
+      - name: 构建（ts/ 零运行时依赖，只需 devDeps 编译）
+        run: cd ts && npm install && npm run build
+      - name: 测试（单元 + 黄金回放 43 样本）
+        run: cd ts && node --test "dist/test/"*.test.js
+      - name: 同步构建产物 → adapters + 漂移校验
+        run: |
+          bash tools/sync-core.sh
+          bash tools/sync-core.sh --check
+      - name: E2E（TS 引擎全链路）
+        run: bash tests/e2e_pipeline.sh

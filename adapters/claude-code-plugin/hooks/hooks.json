@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" --profile claude hook session-start",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.js\" --profile claude hook session-start",
             "timeout": 10
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" --profile claude hook user-prompt",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.js\" --profile claude hook user-prompt",
             "timeout": 8
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" --profile claude hook compact",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.js\" --profile claude hook compact",
             "timeout": 8
           }
         ]
@@ -38,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" --profile claude hook stop",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.js\" --profile claude hook stop",
             "timeout": 10
           }
         ]
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.py\" --profile claude hook pre-tool",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.js\" --profile claude hook pre-tool",
             "timeout": 5
           }
         ]
