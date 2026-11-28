@@ -116,6 +116,8 @@ python3 <relay.py> run --max 8 --lanes 3   # 并行：每轮最多 3 个无头�
 
 ## 脚本速查
 
+**有 `relay_*` MCP 工具的会话优先用工具**（ZCode 插件 0.9.0+ 装有 relay MCP 控制面）：`relay_status` / `relay_next_task` / `relay_task_add` / `relay_task_claim` / `relay_task_verify` / `relay_task_set`（done|blocked|todo） / `relay_note` / `relay_handoff` / `relay_digest` 与下面的 Bash 子命令一一对应，直接调用即可，无需 find 定位脚本；`run` / `board` / `audit` / `migrate` / `watchdog` 及无 MCP 场景（无头 / CLI / 其他宿主）仍走 Bash。
+
 钩子注入的简报里带有 `relay.py` 绝对路径；找不到时在插件安装缓存中定位：
 
 ```bash

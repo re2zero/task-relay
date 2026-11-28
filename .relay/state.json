@@ -2,7 +2,7 @@
   "version": 1,
   "project": "session-relay",
   "created": "2026-11-27T23:09:08+08:00",
-  "updated": "2026-11-28T12:40:42+08:00",
+  "updated": "2026-11-28T21:37:24+08:00",
   "status": "done",
   "strict_stop": true,
   "auto_relay": true,
@@ -78,6 +78,14 @@
       "n": 9,
       "session_id": "sess_a233ea23-21eb-4d91-8346-b88b90b8cdde",
       "started": "2026-11-28T12:40:42+08:00",
+      "ended": null,
+      "handoff": null,
+      "status": "active"
+    },
+    {
+      "n": 10,
+      "session_id": "sess_82d7bfa6-dce8-49b3-9145-53aefc8c1b09",
+      "started": "2026-11-28T20:52:05+08:00",
       "ended": null,
       "handoff": null,
       "status": "active"

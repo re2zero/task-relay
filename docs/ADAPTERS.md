@@ -68,6 +68,14 @@
 - 输出按宿主严格 schema：`PreToolUse` 用 `hookSpecificOutput.permissionDecision=deny` + `permissionDecisionReason`；`PermissionRequest` 用 `hookSpecificOutput.decision={"behavior":"deny","message":...}`；放行时零输出。判定纯 stdlib 正则，单次 <50ms（`tests/test_guard.py` 锁定）。
 - 边界：变量拼接 / 脚本文件内部 / 嵌套 `bash -c` 的删除不在覆盖范围；本闸拦「命令文本里直接出现的不可逆操作」，不做沙箱。
 
+### MCP 控制面（ZCode 专属，0.9.0）
+
+- `adapters/zcode-plugin/scripts/relay-mcp.mjs`（适配器私有，不参与同步）：零依赖 Node 单文件，MCP stdio 暴露 9 工具（status / next_task / task_add / claim / verify / set / note / handoff / digest），全部 shell 出 relay.py，自身零业务逻辑。
+- plugin.json `mcpServers` 写 `command:"node"` + `cwd:${CLAUDE_PROJECT_DIR}`；ZCode 安装时把 `node` 改写为自家内置 runtime（实证：android-emulator 同款，进程 exe = `/opt/ZCode/zcode … __zcode-plugin-host`）——无 nvm PATH 问题，这是 ZCode 专属能力，其他宿主不适配。
+- spawn relay.py 时钉死 `ZCODE_PROJECT_DIR=<cwd>`：`project_root()` 环境变量优先于 cwd，防宿主多开时继承串项目。
+- 边界：`run` / `board` / `audit` / `migrate` / `watchdog` 不进 MCP 面（重操作 / 长时操作保留 Bash 显式路径）；会话无 MCP 工具（无头 / CLI）自动退回 Bash，两路等价。
+- 测试：`tests/test_mcp.py` 真进程 JSON-RPC 往返（node 缺席跳过）。
+
 ### 无人值守、L2 与宿主环境（宿主无关，但环境有宿主差异）
 
 - `relay.py run` 的 L1 自愈与 `watchdog` 的 L2 判据都在内核，配置见根 README 的 `.relay/config.json` 参考。适配器不复制这些逻辑，只需保证宿主无头 CLI 能被 `RELAY_AGENT_CMD` / `headless_cmd` 模板正确调用。
@@ -83,6 +91,7 @@
 adapters/<host>-plugin/
   .zcode-plugin/ | .claude-plugin/ | <该宿主的清单目录>
   profile_<host>.py                # 适配器私有：normalize/render/能力表（不参与同步）
+  scripts/relay-mcp.mjs            # 适配器私有：MCP 控制面（仅 zcode，不参与同步）
   skills/session-relay/SKILL.md    # 协议正文（宿主化路径提示）
   commands/relay.md                # 集成点 4
   hooks/hooks.json                 # 集成点 1/2/3（args 带 --profile <host>）

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0 — 2026-11-28（Node MCP 控制面）
+
+- **relay MCP 控制面（trellis 调研驱动，去 Python 化第一步）**：新增 `adapters/zcode-plugin/scripts/relay-mcp.mjs`——零依赖 Node 单文件（无构建步骤），MCP stdio（newline-delimited JSON-RPC）暴露 9 个结构化工具（status / next_task / task_add / task_claim / task_verify / task_set / note / handoff / digest），全部壳出已验证的 relay.py（Python 内核不动，无头/CLI Bash 路径不变）。plugin.json 增 `mcpServers`（`command:"node"` + `${CLAUDE_PLUGIN_ROOT}` + `cwd:${CLAUDE_PROJECT_DIR}`）——实证 ZCode 安装时把 `node` 改写为自家内置 runtime（android-emulator 同款机制），nvm PATH 风险不存在；服务器 spawn relay.py 时钉死 `ZCODE_PROJECT_DIR=<cwd>`（`project_root()` 环境变量优先于 cwd，防宿主多开继承串项目）。`task_set` 对 blocked 强制 reason；无 `.relay/` 一律 isError 引导 init，不诱导空调用；verify 超时 10min。trellis 0.6.7 调研结论（存档）：其产品是 Node 但钩子仍是 Python（`{{PYTHON_CMD}}` 占位符）、ZCode 被它归为 pull 型无钩子平台、task.json 账本无锁——本插件钩子集成与并发加固均领先，二者互补。
+- **测试**：`tests/test_mcp.py` 8 例真实 JSON-RPC 往返（握手 / 9 工具清单 / 未知 method -32601 / 账本接线 / blocked-reason 拦截 / note 落盘 / 无 `.relay` 守卫），node 缺席整文件跳过；全套 178 绿。
+
 ## 0.8.0 — 2026-11-28（M1 流水线基建）
 
 - **看板 v2→v3（T11+T12）**：`board.html` 升级为实施状态看板——阶段流水条（澄清→…→完成）、泳道 kanban（待办/进行中/已完成/失败/阻塞五列）、任务卡点击弹详情抽屉（验收命令/交付路径/依赖/审计意见）、轮次预算条、活心跳、watchdog 拉链计数；新增 `board.json` 第三输出。**`board start/stop/status` 守护化 Hub 服务**：自动发现本机所有带 `.relay` 的项目（`board.scan_roots` 可配），单端口多项目总览墙 + `?p=项目名` 切换，双 fork 脱离会话、注册表带进程启动时间防 pid 复用误判、`stop` 幂等防呆；`complete` 收尾时提醒停看板防遗忘；file:// 双击 = 静态快照，经 Hub 访问 = 每 5s 活刷新。XSS 防线为 payload `</` 转义 + JS 端 esc（单测锁定）。

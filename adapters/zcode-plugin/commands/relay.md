@@ -5,6 +5,8 @@ argument-hint: "[init|new \"目标\" [--name x]|approve proposal|plan|archive|bo
 
 # 会话接力 /relay
 
+本会话若有 `relay_*` MCP 工具（见会话工具列表，如 `relay_status` / `relay_next_task` / `relay_task_claim` / `relay_task_verify` / `relay_task_set` / `relay_note` / `relay_handoff`），对应子命令**优先调工具**（免下面的 find 定位）；`run` / `board` / `audit` / `migrate` / `watchdog` 等其余子命令仍走 Bash。无 MCP 工具（无头 / CLI / 其他宿主）照旧全程 Bash。
+
 先定位脚本（取路径字典序最大，即最新版本）：
 
 ```bash
