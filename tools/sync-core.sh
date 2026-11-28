@@ -2,7 +2,8 @@
 # sync-core.sh —— 把 TS 构建产物（ts/dist/src）同步进各适配器 scripts/。
 #                 0.10.0 起规范实现是 TypeScript：先 `npm --prefix ts run build` 再同步；
 #                 安装流程无需构建（适配器里是已编译的零依赖 JS）。
-#                 各适配器的 profile_<host>.mjs / relay-mcp.mjs 是适配器私有文件，
+#                 各适配器的 profile_<host>.mjs / relay-mcp.mjs / package.json
+#                 （"type":"module"，node<22 解析 ESM 必需）是适配器侧文件，
 #                 不参与同步、不会被覆盖；python 旧内核（relay.py + relay_core/）同步时清除。
 # 用法: bash tools/sync-core.sh          同步
 #       bash tools/sync-core.sh --check  仅校验漂移（CI），有差异退出 1
