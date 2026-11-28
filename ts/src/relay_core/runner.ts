@@ -61,7 +61,8 @@ export const EXIT_NO_PROGRESS = 3;
 export const EXIT_CHAIN_BUSY = 4;
 export const EXIT_BUDGET = 5;
 export const MAX_LANES = 8;
-export const ROUND_TIMEOUT_DEFAULT = 1800;      // 轮级超时（秒）
+export const ROUND_TIMEOUT_DEFAULT = 7200;      // 轮级安全网超时（秒）——轮长本应由上下文容量决定（会话自会交接），此值只防「一直在动但绕圈」的病态循环
+export const ROUND_IDLE_DEFAULT = 900;          // 轮级无进展超时（秒）——进程组 CPU 零增长判僵尸（权限卡死/死循环挂死）；0=禁用
 export const BACKOFF_DEFAULT: number[] = [30, 120, 300]; // 连续崩溃轮退避
 export const MAX_TASK_CRASHES = 2;              // 单任务崩溃超限 → blocked + 绕行
 
@@ -172,6 +173,12 @@ function roundTimeout(cfg: Record<string, unknown>): number {
   return positiveNumber(cfg.round_timeout_secs, ROUND_TIMEOUT_DEFAULT);
 }
 
+function roundIdleTimeout(cfg: Record<string, unknown>): number {
+  // 0 = 禁用无进展检测（不推荐——僵尸轮会永久占住链条）
+  const n = Number(cfg.round_idle_timeout_secs);
+  return Number.isFinite(n) && n >= 0 ? n : ROUND_IDLE_DEFAULT;
+}
+
 function backoffSchedule(cfg: Record<string, unknown>): number[] {
   // 崩溃退避序列；非列表/全非法时退回缺省 30s→2m→5m
   const raw = cfg.backoff_secs;
@@ -214,7 +221,7 @@ function killTree(child: ReturnType<typeof spawn>): void {
 }
 
 export interface ExitRec {
-  rec: number | "timeout";
+  rec: number | "timeout" | "idle";
   crash: boolean;
 }
 
@@ -222,12 +229,49 @@ const SIGNAL_NUMBERS: Record<string, number> = {
   SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGTERM: 15,
 };
 
-export function waitProc(child: ReturnType<typeof spawn>, timeoutMs: number): Promise<ExitRec> {
-  // 等一轮子会话；返回 {rec, crash}。rec：正常退出为返回码，超时杀进程组记 "timeout"。
-  // 崩溃 = 超时或异常终止（被信号杀死）——与运行了但没干活的 stall 分开计数。
+function treeCpuJiffies(pgid: number): number | null {
+  // 进程组 CPU 累计（utime+stime jiffies）；组不存在/读失败返回 null。
+  // 无进展判据：正当长跑必有 CPU 增长（工具调用/编译/测试），僵尸完全静默。
+  let total = 0;
+  let found = false;
+  try {
+    for (const ent of fs.readdirSync("/proc")) {
+      if (!/^\d+$/.test(ent)) continue;
+      let stat: string;
+      try {
+        stat = fs.readFileSync(`/proc/${ent}/stat`, "utf-8");
+      } catch {
+        continue; // 进程已退出
+      }
+      const tail = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (Number.parseInt(tail[2], 10) !== pgid) continue; // tail[2] = pgrp
+      const utime = Number.parseInt(tail[10], 10);
+      const stime = Number.parseInt(tail[11], 10);
+      if (Number.isFinite(utime) && Number.isFinite(stime)) {
+        total += utime + stime;
+        found = true;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return found ? total : null;
+}
+
+export function waitProc(
+  child: ReturnType<typeof spawn>,
+  timeoutMs: number,
+  idleMs = 0,
+  sampleMs = 30_000,
+): Promise<ExitRec> {
+  // 等一轮子会话；返回 {rec, crash}。rec：正常退出为返回码；总时长超限 "timeout"；
+  // 无进展超限 "idle"（进程组 CPU 持续零增长，疑似僵尸——权限卡死/死循环挂死）。
+  // 设计原则（公子定）：轮长由上下文容量决定（会话自会按「上下文将满」交接），
+  // 总时长只是安全网；防僵尸靠无进展判据，不靠硬时长。
   return new Promise((resolve) => {
     let settled = false;
-    const done = (rec: number | "timeout", crash: boolean) => {
+    let killedBy: "timeout" | "idle" | null = null; // 我方击杀来源：exit(signal) 竞速时以它为准
+    const done = (rec: number | "timeout" | "idle", crash: boolean) => {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
@@ -235,17 +279,48 @@ export function waitProc(child: ReturnType<typeof spawn>, timeoutMs: number): Pr
       }
     };
     const timer = setTimeout(() => {
+      killedBy = "timeout";
       killTree(child);
       // 杀完再给 5s 收尸窗口
       const grace = setTimeout(() => done("timeout", true), 5000);
       grace.unref?.();
       child.once("exit", () => done("timeout", true));
     }, timeoutMs);
+    timer.unref?.();
+    if (idleMs > 0 && child.pid) {
+      const pgid = -child.pid; // detached 自成组长
+      let lastCpu: number | null = null;
+      let lastActiveAt = Date.now();
+      const sampler = setInterval(() => {
+        const cur = treeCpuJiffies(Math.abs(pgid));
+        const now = Date.now();
+        if (cur !== null && (lastCpu === null || cur !== lastCpu)) {
+          lastCpu = cur;
+          lastActiveAt = now;
+          return;
+        }
+        if (cur === null) {
+          // 组读不到：可能已退出，交给 exit 事件；重置静默计时防误杀
+          lastActiveAt = now;
+          return;
+        }
+        if (now - lastActiveAt >= idleMs) {
+          clearInterval(sampler);
+          killedBy = "idle";
+          killTree(child);
+          const grace = setTimeout(() => done("idle", true), 5000);
+          grace.unref?.();
+          child.once("exit", () => done("idle", true));
+        }
+      }, sampleMs);
+      sampler.unref?.();
+    }
     child.once("exit", (code, signal) => {
       if (code !== null) {
         done(code, code < 0);
       } else if (signal) {
-        done(-(SIGNAL_NUMBERS[signal] ?? 15), true);
+        // SIGKILL/SIGTERM 由我方击杀（timeout/idle）→ 记原因；外源信号 → 负信号数
+        done(killedBy ?? -(SIGNAL_NUMBERS[signal] ?? 15), true);
       } else {
         done(0, false);
       }
@@ -254,10 +329,15 @@ export function waitProc(child: ReturnType<typeof spawn>, timeoutMs: number): Pr
   });
 }
 
-function crashTask(taskId: string, exitRec: number | "timeout"): void {
+function crashTask(taskId: string, exitRec: number | "timeout" | "idle"): void {
   // 崩溃结算：计数 + 释放认领；累计崩溃超限 → blocked（后续轮自然绕行）。
   // 退避由轮循环统一做（按连续崩溃轮次，而不是单任务）。
-  const reason = exitRec === "timeout" ? "轮超时" : `异常退出（${exitRec}）`;
+  const reason =
+    exitRec === "timeout"
+      ? "轮超时"
+      : exitRec === "idle"
+        ? "无进展（疑似僵尸：CPU 长时间零活动）"
+        : `异常退出（${exitRec}）`;
 
   plan.updatePlan((doc) => {
     if (!doc) return null;
@@ -549,7 +629,7 @@ export async function cmdRun(argv: string[], ctx?: Record<string, any> | null): 
       const t0 = Date.now();
       let crashed = 0;
       for (const item of procs) {
-        item.exit = await waitProc(item.child, timeout * 1000);
+        item.exit = await waitProc(item.child, timeout * 1000, roundIdleTimeout(cfg) * 1000);
         if (item.exit.crash) crashed += 1;
       }
       for (const item of procs) {

@@ -147,3 +147,28 @@ test("cmdRun：崩溃计数超限 → blocked 绕行", async () => {
   assert.equal(t.status, "blocked");
   assert.ok(t.crash_count > runner.MAX_TASK_CRASHES);
 });
+
+test("waitProc 无进展检测：CPU 零增长的静默进程被记 idle 击杀", async () => {
+  const { waitProc } = await import("../src/relay_core/runner.js");
+  const { spawn } = await import("node:child_process");
+  const child = spawn("/bin/sleep", ["300"], {
+    detached: process.platform !== "win32",
+    stdio: "ignore",
+  });
+  const t0 = Date.now();
+  const { rec, crash } = await waitProc(child, 60_000, 700, 200);
+  assert.equal(rec, "idle");
+  assert.equal(crash, true);
+  assert.ok(Date.now() - t0 < 15_000, "idle 判定应秒级触发而非等总时长");
+});
+
+test("waitProc 总时长安全网仍生效（timeout 记录）", async () => {
+  const { waitProc } = await import("../src/relay_core/runner.js");
+  const { spawn } = await import("node:child_process");
+  const child = spawn("/bin/sleep", ["300"], {
+    detached: process.platform !== "win32",
+    stdio: "ignore",
+  });
+  const { rec } = await waitProc(child, 500, 0, 100);
+  assert.equal(rec, "timeout");
+});
