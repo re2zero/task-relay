@@ -2,9 +2,9 @@
 
 - 状态：done · 阶段：done
 - 当前里程碑：M1 流水线基建
-- 任务进度：10/10 done（100%）
+- 任务进度：13/13 done（100%）
 - 门禁：proposal approved · plan approved
-- 心跳：- 前 · 渲染：2026-11-28 00:33:17
+- 心跳：- 前 · 渲染：2026-11-28 13:15:36
 
 ## 任务
 
@@ -20,6 +20,9 @@
 | T8 | T8 session-tool 通道：capabilities+交接/Stop 指引文案+profile 更新 | done | M1 流水线基建 | - | 1 | none |
 | T9 | T9 测试横切：新模块单测齐+golden 重生成+CI 绿 | done | M1 流水线基建 | - | 1 | none |
 | T10 | T10 E2E 演练+文档：relay-lab 全链+杀链演练+权限闸演练+README/PROTOCOL 更新 | done | M1 流水线基建 | - | 1 | none |
+| T11 | T11 看板 v2：重甲渲染器(内联JSON+JS活刷新+阶段流水条+任务卡墙)+board serve 本地服务 | done | M1 流水线基建 | - | 0 | none |
+| T12 | T12 看板 v3：Hub 守护服务(自动发现多项目+总览墙+?p 切换)+board start/stop/status 守护化+泳道kanban+任务详情抽屉+预算条 | done | M1 流水线基建 | - | 0 | none |
+| T13 | T13 看板 v3.1：侧栏项目导航+总览页停止服务按钮(POST /api/stop 受控停机)+主题三态(系统/深/浅)对齐 ZCode 风格 | done | M1 流水线基建 | - | 0 | none |
 
 ## 最近轮次
 
@@ -31,6 +34,7 @@
 | 3 | 2026-11-28T00:11:20+08:00 | T5 | 0 | 866.4 |
 | 3 | 2026-11-28T00:11:20+08:00 | T6 | 0 | 866.4 |
 | 4 | 2026-11-28T00:21:31+08:00 | T9 | 0 | 610.2 |
+| 5 | 2026-11-28T00:33:51+08:00 | T10 | 0 | 740.2 |
 
 ## 审计结论
 
@@ -38,6 +42,6 @@
 
 ## 会话
 
-- #5 `sess_c59cd2b6-e154-445d-8a0d-7ce43f340993` done 交接 .relay/journal/HANDOFF-004.md
-- #6 `sess_df2baad4-a9f0-488c-a78d-aea6f1844c3f` done 交接 .relay/journal/HANDOFF-006.md
 - #7 `sess_64fde1c9-49d3-4e6a-a2df-9d3a845fb290` done 交接 .relay/journal/HANDOFF-007.md
+- #8 `session_107d0e7e70ad63f2958c87a0d546b023` active 交接 -
+- #9 `sess_a233ea23-21eb-4d91-8346-b88b90b8cdde` active 交接 -

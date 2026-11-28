@@ -20,6 +20,9 @@ def run(args, cwd, stdin="", env_extra=None, timeout=None):
     for k in STRIP_ENV:
         env.pop(k, None)
     env["ZCODE_PROJECT_DIR"] = cwd
+    # 看板注册表指向不存在的测试路径：金样输出与机器上真实 Hub 状态解耦（确定性）
+    env["RELAY_BOARD_REGISTRY"] = os.path.join(
+        tempfile.gettempdir(), f"relay-test-registry-{os.getpid()}.json")
     if env_extra:
         env.update(env_extra)
     return subprocess.run([sys.executable, RELAY] + args, input=stdin, env=env,

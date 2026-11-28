@@ -1,0 +1,498 @@
+{
+ "project": "session-relay",
+ "status": "done",
+ "stage": "done",
+ "stages": [
+  "clarify",
+  "design",
+  "plan",
+  "execute",
+  "wrap",
+  "done"
+ ],
+ "gates": {
+  "proposal": "approved",
+  "plan": "approved"
+ },
+ "current_milestone": "M1 流水线基建",
+ "has_plan": true,
+ "budget": {
+  "max_rounds": 40,
+  "max_restarts": 3
+ },
+ "watchdog_restarts": 0,
+ "tasks": [
+  {
+   "id": "T1",
+   "title": "T1 账本 v2：schema 增量+task add 新字段+规划期 lint",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_plan_v2 -v 2>&1 | tail -3 && python3 core/relay.py task lint"
+   },
+   "attempts": 1,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "Ran 11 tests in 1.325s\n\nOK\n任务账本 lint：10 个任务，0 个错误，0 个警告\n未发现问题。\n"
+   },
+   "created": "2026-11-27T23:09:15+08:00",
+   "updated": "2026-11-27T23:22:55+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T1/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T2",
+   "title": "T2 spec 变更包+constitution+门禁状态机+/relay new|approve",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [
+    "T1"
+   ],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_spec -v 2>&1 | tail -3"
+   },
+   "attempts": 1,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "Ran 10 tests in 1.693s\n\nOK\n"
+   },
+   "created": "2026-11-27T23:09:15+08:00",
+   "updated": "2026-11-27T23:39:51+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T2/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T3",
+   "title": "T3 runner L1 加固：轮级超时+崩溃分离计数退避+心跳+预算熔断",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [
+    "T1"
+   ],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_runner_guard -v 2>&1 | tail -3"
+   },
+   "attempts": 1,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "Ran 9 tests in 4.195s\n\nOK\n"
+   },
+   "created": "2026-11-27T23:09:15+08:00",
+   "updated": "2026-11-27T23:47:51+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T3/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T4",
+   "title": "T4 权限策略闸：PreToolUse/PermissionRequest 钩子 deny 白名单",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_guard -v 2>&1 | tail -3"
+   },
+   "attempts": 1,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "Ran 15 tests in 0.709s\n\nOK\n"
+   },
+   "created": "2026-11-27T23:09:15+08:00",
+   "updated": "2026-11-27T23:22:55+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T4/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T5",
+   "title": "T5 审计轮：独立会话质量门+打回结算+audit_rounds 上限",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [
+    "T1",
+    "T3"
+   ],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_audit -v 2>&1 | tail -3"
+   },
+   "attempts": 1,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "[chain] done 尾检：T1 有 2 个裸文件（不在 deliver），人工确认归属：\n  ?? src/\n  ?? stray.bin\n"
+   },
+   "created": "2026-11-27T23:09:37+08:00",
+   "updated": "2026-11-27T23:56:54+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T5/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T6",
+   "title": "T6 watchdog：心跳判据+休眠免疫+systemd install+ALERT",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [
+    "T3"
+   ],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_watchdog -v 2>&1 | tail -3"
+   },
+   "attempts": 2,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "Ran 27 tests in 2.272s\n\nOK\n"
+   },
+   "created": "2026-11-27T23:09:37+08:00",
+   "updated": "2026-11-27T23:56:54+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T6/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T7",
+   "title": "T7 看板渲染器：board.md+board.html 双输出+结算侧刷新接线",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [
+    "T1"
+   ],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_board -v 2>&1 | tail -3"
+   },
+   "attempts": 1,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "Ran 4 tests in 0.791s\n\nOK\n"
+   },
+   "created": "2026-11-27T23:09:37+08:00",
+   "updated": "2026-11-27T23:40:02+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T7/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T8",
+   "title": "T8 session-tool 通道：capabilities+交接/Stop 指引文案+profile 更新",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [
+    "T1"
+   ],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_sessiontool -v 2>&1 | tail -3 && bash tools/sync-core.sh --check"
+   },
+   "attempts": 1,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "Ran 9 tests in 0.184s\n\nOK\ncore 与各适配器一致\n"
+   },
+   "created": "2026-11-27T23:09:37+08:00",
+   "updated": "2026-11-27T23:40:34+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T8/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T9",
+   "title": "T9 测试横切：新模块单测齐+golden 重生成+CI 绿",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [
+    "T2",
+    "T3",
+    "T4",
+    "T5",
+    "T6",
+    "T7",
+    "T8"
+   ],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest discover tests -v 2>&1 | tail -5 && bash tools/sync-core.sh --check"
+   },
+   "attempts": 1,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "\nOK\n[chain] done 尾检：T1 有 2 个裸文件（不在 deliver），人工确认归属：\n  ?? src/\n  ?? stray.bin\ncore 与各适配器一致\n"
+   },
+   "created": "2026-11-27T23:09:43+08:00",
+   "updated": "2026-11-28T00:11:20+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T9/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T10",
+   "title": "T10 E2E 演练+文档：relay-lab 全链+杀链演练+权限闸演练+README/PROTOCOL 更新",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [
+    "T9"
+   ],
+   "verify": {
+    "type": "shell",
+    "cmd": "bash tests/e2e_pipeline.sh 2>&1 | tail -5"
+   },
+   "attempts": 1,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": {
+    "exit": 0,
+    "tail": "  [PASS] watchdog install dry-run 生成 timer\n  [PASS] unit 携带 PATH（node 解析）\n== [7/7] 演练完成 ==\n\nE2E 结果：35 项通过，0 失败（临时 lab 已自清理）\n"
+   },
+   "created": "2026-11-27T23:09:43+08:00",
+   "updated": "2026-11-28T00:21:31+08:00",
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T10/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0
+  },
+  {
+   "id": "T11",
+   "title": "T11 看板 v2：重甲渲染器(内联JSON+JS活刷新+阶段流水条+任务卡墙)+board serve 本地服务",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_board 2>&1 | tail -2"
+   },
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T11/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0,
+   "attempts": 0,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": null,
+   "created": "2026-11-28T00:53:05+08:00",
+   "updated": "2026-11-28T00:53:06+08:00"
+  },
+  {
+   "id": "T12",
+   "title": "T12 看板 v3：Hub 守护服务(自动发现多项目+总览墙+?p 切换)+board start/stop/status 守护化+泳道kanban+任务详情抽屉+预算条",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_board tests.test_board_hub 2>&1 | tail -2"
+   },
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T12/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0,
+   "attempts": 0,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": null,
+   "created": "2026-11-28T01:05:46+08:00",
+   "updated": "2026-11-28T01:05:46+08:00"
+  },
+  {
+   "id": "T13",
+   "title": "T13 看板 v3.1：侧栏项目导航+总览页停止服务按钮(POST /api/stop 受控停机)+主题三态(系统/深/浅)对齐 ZCode 风格",
+   "milestone": "M1 流水线基建",
+   "status": "done",
+   "depends": [],
+   "verify": {
+    "type": "shell",
+    "cmd": "python3 -m unittest tests.test_board tests.test_board_hub 2>&1 | tail -2"
+   },
+   "deliver": [],
+   "cleanup": "rm -rf .relay/work/T13/",
+   "audit": {
+    "status": "none",
+    "notes": "",
+    "rounds": 0
+   },
+   "crash_count": 0,
+   "attempts": 0,
+   "claimed_by": null,
+   "claimed_at": null,
+   "result": null,
+   "created": "2026-11-28T12:46:15+08:00",
+   "updated": "2026-11-28T12:46:15+08:00"
+  }
+ ],
+ "done": 13,
+ "total": 13,
+ "percent": 100,
+ "status_counts": {
+  "done": 13
+ },
+ "sessions": [
+  {
+   "n": 7,
+   "session_id": "sess_64fde1c9-49d3-4e6a-a2df-9d3a845fb290",
+   "started": "2026-11-28T00:21:32+08:00",
+   "ended": "2026-11-28T00:33:17+08:00",
+   "handoff": ".relay/journal/HANDOFF-007.md",
+   "status": "done"
+  },
+  {
+   "n": 8,
+   "session_id": "session_107d0e7e70ad63f2958c87a0d546b023",
+   "started": "2026-11-28T00:41:40+08:00",
+   "ended": null,
+   "handoff": null,
+   "status": "active"
+  },
+  {
+   "n": 9,
+   "session_id": "sess_a233ea23-21eb-4d91-8346-b88b90b8cdde",
+   "started": "2026-11-28T12:40:42+08:00",
+   "ended": null,
+   "handoff": null,
+   "status": "active"
+  }
+ ],
+ "runs": [
+  {
+   "round": 1,
+   "ts": "2026-11-27T23:47:51+08:00",
+   "agent": "zcode",
+   "task": "T1",
+   "exit": 0,
+   "secs": 1495.1
+  },
+  {
+   "round": 1,
+   "ts": "2026-11-27T23:47:51+08:00",
+   "agent": "zcode",
+   "task": "T4",
+   "exit": 0,
+   "secs": 1495.1
+  },
+  {
+   "round": 2,
+   "ts": "2026-11-27T23:56:54+08:00",
+   "agent": "zcode",
+   "task": "T3",
+   "exit": 0,
+   "secs": 543.6
+  },
+  {
+   "round": 3,
+   "ts": "2026-11-28T00:11:20+08:00",
+   "agent": "zcode",
+   "task": "T5",
+   "exit": 0,
+   "secs": 866.4
+  },
+  {
+   "round": 3,
+   "ts": "2026-11-28T00:11:20+08:00",
+   "agent": "zcode",
+   "task": "T6",
+   "exit": 0,
+   "secs": 866.4
+  },
+  {
+   "round": 4,
+   "ts": "2026-11-28T00:21:31+08:00",
+   "agent": "zcode",
+   "task": "T9",
+   "exit": 0,
+   "secs": 610.2
+  },
+  {
+   "round": 5,
+   "ts": "2026-11-28T00:33:51+08:00",
+   "agent": "zcode",
+   "task": "T10",
+   "exit": 0,
+   "secs": 740.2
+  }
+ ],
+ "audits": [],
+ "alert": "",
+ "heartbeat_age": null,
+ "updated": "2026-11-28 13:15:36"
+}

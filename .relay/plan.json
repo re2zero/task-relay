@@ -2,7 +2,7 @@
   "version": 2,
   "project": "session-relay",
   "created": "2026-11-27T23:09:15+08:00",
-  "updated": "2026-11-28T00:36:05+08:00",
+  "updated": "2026-11-28T13:07:03+08:00",
   "milestones": [
     {
       "id": "M1 流水线基建",
@@ -314,6 +314,81 @@
         "rounds": 0
       },
       "crash_count": 0
+    },
+    {
+      "id": "T11",
+      "title": "T11 看板 v2：重甲渲染器(内联JSON+JS活刷新+阶段流水条+任务卡墙)+board serve 本地服务",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_board 2>&1 | tail -2"
+      },
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T11/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0,
+      "attempts": 0,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": null,
+      "created": "2026-11-28T00:53:05+08:00",
+      "updated": "2026-11-28T00:53:06+08:00"
+    },
+    {
+      "id": "T12",
+      "title": "T12 看板 v3：Hub 守护服务(自动发现多项目+总览墙+?p 切换)+board start/stop/status 守护化+泳道kanban+任务详情抽屉+预算条",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_board tests.test_board_hub 2>&1 | tail -2"
+      },
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T12/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0,
+      "attempts": 0,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": null,
+      "created": "2026-11-28T01:05:46+08:00",
+      "updated": "2026-11-28T01:05:46+08:00"
+    },
+    {
+      "id": "T13",
+      "title": "T13 看板 v3.1：侧栏项目导航+总览页停止服务按钮(POST /api/stop 受控停机)+主题三态(系统/深/浅)对齐 ZCode 风格",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [],
+      "verify": {
+        "type": "shell",
+        "cmd": "python3 -m unittest tests.test_board tests.test_board_hub 2>&1 | tail -2"
+      },
+      "deliver": [],
+      "cleanup": "rm -rf .relay/work/T13/",
+      "audit": {
+        "status": "none",
+        "notes": "",
+        "rounds": 0
+      },
+      "crash_count": 0,
+      "attempts": 0,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": null,
+      "created": "2026-11-28T12:46:15+08:00",
+      "updated": "2026-11-28T12:46:15+08:00"
     }
   ],
   "stage": "done",

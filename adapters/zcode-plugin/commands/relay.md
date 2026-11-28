@@ -18,7 +18,7 @@ echo "$SR"
 - **new**：运行 `python3 "$SR" new "<目标>" [--name 变更包名]`，建立 `.relay/spec/<plan>/` 三件套（proposal/design/tasks）与 `CONSTITUTION.md`，阶段 clarify、双门 pending；把输出的澄清问题清单转给用户/逐条作答。已有进行中账本时必须 `--force`（先提示弃用风险）。
 - **approve**：运行 `python3 "$SR" approve proposal|plan`（**必须由用户人工放行，不得代跑**）；proposal=门1（clarify→design），plan=门2（design/plan→execute，先跑 `task lint` 且零 error、账本非空）。无人值守会话内脚本会拒绝。
 - **archive**：全任务 done 后运行 `python3 "$SR" archive`，把 PLAN/账本/宪法/变更包/交接归档到 `.relay/archive/<date>-<plan>/`。
-- **board**：运行 `python3 "$SR" board`，渲染 `.relay/board.md` 与内联 CSS 的 `.relay/board.html`（同一份账本投影：任务进度/门禁/最近轮次/审计/告警/心跳）；结算、门禁与阶段变化会自动刷新，把两条路径告知用户即可。
+- **board**：运行 `python3 "$SR" board start`——守护化启动 Hub 看板（自动发现本机所有带 .relay 的项目：总览墙 + `?p=项目名` 切换 + 泳道 kanban + 任务详情抽屉 + 轮次预算/心跳/watchdog 健康块），把返回的【总览 URL】和【本项目 URL】以 markdown 链接贴进会话供公子点击；`board stop` 停止守护（complete 收尾后提醒公子收看板）；`board status` 查存活。看板是账本的只读投影，结算/门禁/阶段变化自动反映，模型永不直接编辑。
 - **next**（接力入口）：运行 `python3 "$SR" next` 获取简报 → 读简报指到的最新 `HANDOFF-*.md` 全文 → 调 `ReadSessionContext` 工具（`strategy="handoff"`，`sessionId` 取交接文档/账本里上一会话的 id）拉取上一会话上下文 → 向用户用不超过三行汇报「上次到哪、本次做什么、第一个动作」→ 有任务账本先 `python3 "$SR" next-task` 领任务并 `task claim`，直接按「下一步精确动作」开干，不重新调查已定事项。
 - **task**：`python3 "$SR" task <add|list|lint|done|blocked|todo|claim|verify> …`；`add` 支持 `--verify/--depends/--deliver/--cleanup`，`lint` 是门2 前的规划期静态检查（依赖环/未知依赖/交付路径交集/粒度）。用法见技能「任务账本」节，把结果简报给用户。
 - **next-task**：运行 `python3 "$SR" next-task`，按输出领取（`task claim`）并直接开工。

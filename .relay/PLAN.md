@@ -31,6 +31,9 @@ Out of scope：多计划并行（P3）、Windows 适配、无头编排器开可�
 - [x] T8 T8 session-tool 通道：capabilities+交接/Stop 指引文案+profile 更新
 - [x] T9 T9 测试横切：新模块单测齐+golden 重生成+CI 绿
 - [x] T10 T10 E2E 演练+文档：relay-lab 全链+杀链演练+权限闸演练+README/PROTOCOL 更新
+- [x] T11 T11 看板 v2：重甲渲染器(内联JSON+JS活刷新+阶段流水条+任务卡墙)+board serve 本地服务
+- [x] T12 T12 看板 v3：Hub 守护服务(自动发现多项目+总览墙+?p 切换)+board start/stop/status 守护化+泳道kanban+任务详情抽屉+预算条
+- [x] T13 T13 看板 v3.1：侧栏项目导航+总览页停止服务按钮(POST /api/stop 受控停机)+主题三态(系统/深/浅)对齐 ZCode 风格
 
 ## 决策与死路（追加式）
 - 2026-11-27 初始化计划。

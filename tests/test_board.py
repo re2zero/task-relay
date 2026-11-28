@@ -30,18 +30,27 @@ class BoardTests(unittest.TestCase):
             self.assertIn("测试计划", text)
             self.assertIn("T1", text)
             self.assertIn("支付", text)
-            self.assertIn("阶段：execute", text)
+        self.assertIn("阶段：execute", md)
+        # v2 html 为内联 JSON + JS 渲染：阶段在 payload 与阶段流水条里
+        self.assertIn('"stage": "execute"', html)
+        self.assertIn('"clarify"', html)
         self.assertIn("0/2 done", md)
-        self.assertIn("0/2 done", html)
+        # v2 html 进度由 JS 现算：静态层断言数据投影
+        self.assertIn('"done": 0', html)
+        self.assertIn('"total": 2', html)
         self.assertIn("| ID | 任务 | 状态 |", md)
         self.assertIn("<!doctype html>", html)
         self.assertIn("<style>", html)   # 单文件内联 CSS
+        self.assertIn('id="board-data"', html)  # 内联数据（file:// 直开=静态快照）
 
     def test_html_escapes_task_text(self):
         self.p.run(["task", "add", "<script>alert(1)</script>", "--verify", "true"])
         _, html = self.render()
+        # v2 契约：payload 内 `</` 必须转义为 `<\/`（防提前闭合 script 标签），
+        # JS 端 esc() 在插入 DOM 前转义——服务端不出现可闭合标签的原样序列
         self.assertNotIn("<script>alert(1)</script>", html)
-        self.assertIn("&lt;script&gt;", html)
+        self.assertIn("<\\/script>", html)
+        self.assertIn("alert(1)", html)  # 原文保留在数据里，由 JS 端转义展示
 
     def test_reads_runs_audit_alert_and_heartbeat(self):
         self.p.write(".relay/heartbeat", "")
@@ -67,6 +76,15 @@ class BoardTests(unittest.TestCase):
         md = self.p.read(".relay/board.md")
         self.assertIn("1/2 done", md)
         self.assertIn("| T1 | 登录 | done |", md)
+
+    def test_v3_kanban_drawer_budget(self):
+        _, html = self.render()
+        # 泳道 kanban 五列 + 任务详情抽屉 + Hub 探测入口
+        for marker in ('class="kanban"', "待办", "进行中", "已完成", "drawer(", "hub.json"):
+            self.assertIn(marker, html)
+        d = json.loads(self.p.read(".relay/board.json"))
+        self.assertIn("budget", d)
+        self.assertIn("watchdog_restarts", d)
 
 
 if __name__ == "__main__":

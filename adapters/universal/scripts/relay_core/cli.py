@@ -5,6 +5,7 @@ import glob
 import os
 import re
 import sys
+import urllib.parse
 
 from . import board, brief, findings, plan, spec, watchdog
 from . import state as st
@@ -128,12 +129,53 @@ def cmd_archive(argv, ctx=None):
 
 
 def cmd_board(argv, ctx=None):
-    """渲染看板：board.md + board.html（同一份账本投影）。"""
+    """看板（账本的只读投影）：board 渲染三件套；start/stop/status 管理 Hub 守护服务。
+
+    board                渲染 board.{md,html,json}
+    board start          守护化启动 Hub（多项目总览+?p=切换），贴出可点击 URL
+    board stop           停止 Hub 守护（防呆：校验进程身份）
+    board status         Hub 存活状态与 URL
+    board serve [--port] 单项目前台服务（测试/手动用）
+    """
+    hint = _hint(ctx)
+    sub = argv[0] if argv else ""
+    if sub == "start":
+        board.render()
+        reg, fresh = board.hub_start()
+        url = f"http://127.0.0.1:{reg['port']}/board.html"
+        p = st.load_state().get("project") or os.path.basename(st.project_root())
+        deep = f"{url}?p={urllib.parse.quote(str(p))}"
+        if fresh:
+            print(f"看板 Hub 已启动（多项目总览+单项目切换）：\n  总览：{url}\n"
+                  f"  本项目：{deep}\n停止：python3 {hint} board stop")
+        else:
+            print(f"看板 Hub 已在运行：\n  总览：{url}\n  本项目：{deep}")
+        return
+    if sub == "stop":
+        print("看板 Hub 已停止" if board.hub_stop() else "看板 Hub 未在运行")
+        return
+    if sub == "status":
+        reg = board.hub_registry()
+        if reg:
+            print(f"看板 Hub 运行中：http://127.0.0.1:{reg['port']}/board.html"
+                  f"（pid {reg['pid']}）\n停止：python3 {hint} board stop")
+        else:
+            print("看板 Hub 未在运行（board start 启动）")
+        return
+    if sub == "serve":
+        opts = dict(zip(argv[1::2], argv[2::2]))
+        port = int(opts.get("--port", 8766))
+        host = opts.get("--host", "127.0.0.1")
+        board.render()
+        print(f"单项目看板服务：http://{host}:{port}/board.html（Ctrl-C 停止）")
+        board.serve_single(host, port, os.path.abspath(st.relay_dir()))
+        return
     try:
         md, html = board.render()
     except OSError as e:
         sys.exit(f"看板渲染失败：{e}")
-    print(f"看板已渲染：\n  {md}\n  {html}")
+    print(f"看板已渲染：\n  {md}\n  {html}\n  {os.path.join(st.relay_dir(), 'board.json')}\n"
+          f"活看板：python3 {hint} board start（守护化，自动多项目总览）")
 
 
 def cmd_watchdog(argv, ctx=None):
@@ -629,8 +671,12 @@ def cmd_complete(argv, ctx=None):
 
     st.update_state(_set)
     spec.complete()   # 账本阶段同步收尾（无 plan.json 时为空操作）
+    board.refresh()
+    tail = ""
+    if board.hub_registry():
+        tail = f"\n看板 Hub 仍在运行——看完了记得收：python3 {_hint(ctx)} board stop"
     print("""计划已置为 done。
-若使用无人值守链式会话（relay-chain.sh），请同时在 .relay/PLAN.md 顶部写入：<!-- RELAY:EXIT -->""")
+若使用无人值守链式会话（relay-chain.sh），请同时在 .relay/PLAN.md 顶部写入：<!-- RELAY:EXIT -->""" + tail)
 
 
 def cmd_next(argv, ctx=None):

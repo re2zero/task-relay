@@ -49,6 +49,9 @@ def base_env(tmp):
               "PROJECT_DIR", "RELAY_PROJECT_DIR"):
         env.pop(k, None)
     env["ZCODE_PROJECT_DIR"] = tmp
+    # 看板注册表指向不存在的路径：金样输出与机器上真实 Hub 解耦（确定性）
+    env["RELAY_BOARD_REGISTRY"] = os.path.join(
+        tempfile.gettempdir(), "relay-golden-registry.json")
     return env
 
 
