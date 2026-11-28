@@ -12,7 +12,9 @@ SR=$(find ~/.claude/plugins ~/.zcode/cli/plugins/cache -path "*session-relay*/sc
 echo "$SR"
 ```
 
-按 `$ARGUMENTS` 的第一个词分发（无参数等同 `status`）：
+【本次子命令与参数】`$ARGUMENTS`
+
+若上一行的值为空、或仍是字面 `$ARGUMENTS`（宿主未替换），视作 `status`；否则取其第一个词作子命令、其余作参数，严格按下列分发执行：
 
 - **init**：运行 `node "$SR" init <项目名>`；随后把生成的 `.relay/PLAN.md` 模板与用户确认：填实目标、里程碑（M1..Mn，每项带可检验验收标准）、当前焦点；再把里程碑落成任务：`node "$SR" task add "…" --verify "可执行验收命令"`（给不出验收命令就手动验收）。若用户描述了需求，直接代填再请其确认。
 - **new**：运行 `node "$SR" new "<目标>" [--name 变更包名]`，建立 `.relay/spec/<plan>/` 三件套（proposal/design/tasks）与 `CONSTITUTION.md`，阶段 clarify、双门 pending；把输出的澄清问题清单转给用户/逐条作答。已有进行中账本时必须 `--force`（先提示弃用风险）。

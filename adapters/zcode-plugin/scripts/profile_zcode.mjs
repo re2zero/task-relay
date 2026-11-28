@@ -20,6 +20,7 @@ export const PROFILE = new Profile({
   schedule_mode: "headless", // 缺省续链仍是无头链
   session_tool: true, // 交互会话可用 ListProjects/CreateSession/WaitSessions
   headless_cmd:
-    'node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "{prompt}" --cwd "{cwd}"',
+    // --mode yolo 显式全权：无头链停在授权上就断了（公子要求默认完全访问）
+    'node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "{prompt}" --mode yolo --cwd "{cwd}"',
   cross_session_read: "ReadSessionContext",
 });
