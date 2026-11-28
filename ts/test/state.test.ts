@@ -168,3 +168,17 @@ test("findings：追加/归一/计数", async () => {
   const raw = fs.readFileSync(path.join(st.relayDir(), "findings.md"), "utf-8");
   assert.ok(raw.startsWith("# 发现与证据（append-only）"));
 });
+
+test("空/坏锁可夺（写前被杀的残锁不死锁）", async () => {
+  const lockPath = path.join(st.relayDir(), "state.json.lock");
+  // 残锁形态一：空文件（持有者 write 前被杀）
+  fs.writeFileSync(lockPath, "", "utf-8");
+  assert.equal(await st.stateLock(() => 42), 42);
+  assert.ok(!fs.existsSync(lockPath), "释放后锁文件应删除");
+  // 残锁形态二：坏 JSON
+  fs.writeFileSync(lockPath, "{{{", "utf-8");
+  await st.stateLock(async () => {
+    await new Promise((r) => setTimeout(r, 10));
+  });
+  assert.ok(!fs.existsSync(lockPath));
+});

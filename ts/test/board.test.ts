@@ -1,5 +1,5 @@
 // board —— 三件套投影一致性、XSS 防线、runs/audit/alert 采集、Hub 发现与守护生命周期。
-import { test, beforeEach, after } from "node:test";
+import { test, beforeEach, afterEach, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,8 +12,16 @@ import * as plan from "../src/relay_core/plan.js";
 import * as st from "../src/relay_core/state.js";
 import { setupProject, writeRelayFile, readRelayFile, cleanupEnv } from "./helpers.js";
 
+const REG_DIR = path.join(os.tmpdir(), `relay-reg-${process.pid}`);
+
 beforeEach(() => {
   setupProject();
+  // 注册表隔离：真机 registered.json 的条目不混入发现断言
+  process.env.RELAY_BOARD_REGISTRY_DIR = REG_DIR;
+});
+
+afterEach(() => {
+  delete process.env.RELAY_BOARD_REGISTRY_DIR;
 });
 
 function seedTwoTasks(): void {

@@ -85,11 +85,14 @@ function ownerAlive(lockPath) {
         owner = JSON.parse(fs.readFileSync(lockPath, "utf-8"));
     }
     catch {
-        return true; // 读不了保守视为活着（不去夺）
+        // 空锁/坏锁 = 持有者没来得及写内容（写前被杀，如超时杀进程组）或文件损坏
+        // ——无 pid 可验即判死可夺。O_EXCL 下夺锁无双持：真持有者若活着，内容必非空。
+        // （判活会在残锁上永久死锁——dtk-gpui 空锁实弹踩中）
+        return false;
     }
     const pid = owner.pid;
     if (typeof pid !== "number")
-        return true;
+        return false; // 无 pid 同理判死
     if (pid === process.pid)
         return true;
     const boot = bootId();
@@ -103,8 +106,10 @@ function ownerAlive(lockPath) {
         return err?.code !== "ESRCH"; // ESRCH=进程不存在 → 判死可夺；EPERM 等保守视为活着
     }
 }
+const LOCK_WAIT_MS = 60_000; // 锁等待上限：账本操作毫秒级，超时必是残锁/异常，抛错优于永久卡死
 async function acquireLock(lockPath) {
     const me = JSON.stringify({ pid: process.pid, boot: bootId(), acquired: nowIso() });
+    const deadline = Date.now() + LOCK_WAIT_MS;
     for (;;) {
         let fd;
         try {
@@ -124,6 +129,9 @@ async function acquireLock(lockPath) {
                     /* 被别人抢走了 */
                 }
                 continue;
+            }
+            if (Date.now() > deadline) {
+                throw new Error(`锁等待超时（${lockPath}，${LOCK_WAIT_MS / 1000}s）：持锁进程 ${fs.readFileSync(lockPath, "utf-8").slice(0, 120)} 迟迟不释放——确认其已死可手动删除该锁文件`);
             }
             await sleep(20);
         }
