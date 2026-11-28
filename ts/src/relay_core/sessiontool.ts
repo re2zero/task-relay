@@ -30,16 +30,21 @@ export function handoffGuide(caps?: capabilities.Caps | null): string {
     );
   }
   return (
-    "【session-tool 接力通道】按序执行，不要跳步：\n" +
+    "【续链通道优先级】无人值守续链**一律首选无头链**：`relay.js run`" +
+    "（--mode yolo 全权，免人工授权，界面可见）。\n" +
+    "session-tool 界面会话（CreateSession）**每次都向用户弹权限模式确认**" +
+    "（宿主无权限参数）——仅限用户在场看管时辅助使用，自动接力不要走它。\n" +
+    "仅当用户明确要求开界面会话时，按序执行：\n" +
     "1. 用 ToolSearch 加载会话工具（ListProjects/CreateSession/WaitSessions）。\n" +
     "2. 调 ListProjects 取当前项目的三元组：kind + projectId + sourceServerId。\n" +
     "3. 调 CreateSession 时把三元组**逐字重放**（字段名与值原样拷贝）——" +
     '缺 sourceServerId 会报 "Target is outside the trusted scope"；' +
-    "prompt 贴接力简报全文，model 可选（ListModels 查 id）。\n" +
+    "prompt 贴接力简报全文，model 可选（ListModels 查 id）；" +
+    "**并预先告知用户：新会话需要确认权限模式**。\n" +
     "4. 调 WaitSessions 确认新会话已入列；接力结论一律先落盘（HANDOFF/PLAN/账本）——" +
     "本会话进程结束后无法再指挥新会话。\n" +
     "5. 入列成功后告知用户本会话可关闭。\n" +
-    "失败降级：session-tool 调用失败 → 改走无头链 `relay.js run`，或请用户手动开新会话" +
+    "session-tool 调用失败 → 回无头链 `relay.js run`，或请用户手动开新会话" +
     "说「接力」，不要停在半交接状态。"
   );
 }
@@ -52,10 +57,12 @@ export function stopGuide(caps?: capabilities.Caps | null): string {
     );
   }
   return (
-    "【session-tool】交接已登记但续作未启动：立即用会话工具续链——" +
-    "ToolSearch 加载工具 → ListProjects 取 kind/projectId/sourceServerId → " +
+    "【session-tool】交接已登记但续作未启动。通道优先级：无人值守一律无头链 `relay.js run`" +
+    "（--mode yolo 全权免授权）；session-tool 界面会话必向用户弹权限确认，仅用户看管时用——" +
+    "若使用：ToolSearch 加载 → ListProjects 取 kind/projectId/sourceServerId → " +
     "CreateSession **逐字重放三元组**（缺 sourceServerId 会越权失败）→ " +
-    "WaitSessions 确认入列；结论先落盘。失败降级无头链 `relay.js run` 或请用户手动开新会话。"
+    "**告知用户需确认权限模式** → WaitSessions 确认入列；结论先落盘。" +
+    "失败回无头链 `relay.js run` 或请用户手动开新会话。"
   );
 }
 

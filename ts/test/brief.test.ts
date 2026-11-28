@@ -58,7 +58,7 @@ test("autoRelayNotice：headless 主通道（ZCode）", () => {
   const text = brief.autoRelayNotice(state, ZCODE_CAPS, "node relay.js");
   assert.ok(text.includes("【自动接力】"));
   assert.ok(text.includes("nohup node relay.js run --max 8 >> .relay/chain.log 2>&1 &"));
-  assert.ok(text.includes("session-tool 接力通道"));
+  assert.ok(text.includes("续链通道优先级"));
 });
 
 test("autoRelayNotice：manual 宿主降级", () => {
@@ -75,7 +75,7 @@ test("brokenChainText：NO_AUTO 交给 runner", () => {
   assert.ok(text.includes("由无人值守执行器（run 循环）负责"));
 });
 
-test("brokenChainText：session-tool 优先于无头链", () => {
+test("brokenChainText：session-tool 降级为看管通道（无头链优先）", () => {
   const state = { project: "p", current_milestone: "M1", sessions: [] };
   const text = brief.brokenChainText(state, ZCODE_CAPS, null);
   assert.ok(text.includes("【session-tool】交接已登记但续作未启动"));
