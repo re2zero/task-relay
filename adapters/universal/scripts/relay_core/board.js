@@ -216,11 +216,58 @@ export function renderJson(data) {
 // --------------------------------------------------------------------------- #
 export const HUB_PORT = 8770;
 export const PORT_RANGE = Array.from({ length: 30 }, (_, i) => 8770 + i);
-export const REGISTRY_DIR = path.join(os.homedir(), ".local", "share", "relay-board");
+export const REGISTRY_DIR = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "relay-board");
 export const SCAN_SKIP = new Set([".git", "node_modules", "__pycache__", ".zcode", ".venv", "venv", "dist"]);
 export function registryPath() {
     // 环境变量覆盖（测试隔离/多实例），缺省 = 机器级全局注册表
     return process.env.RELAY_BOARD_REGISTRY || path.join(REGISTRY_DIR, "hub.json");
+}
+// --------------------------------------------------------------------------- #
+// 项目注册表（registered.json）：项目自报通道——relay_* 工具被调即 upsert，    #
+// 与活进程注册表（hub.json）分离、持久；发现 = 扫描 ∪ 注册。                   #
+// --------------------------------------------------------------------------- #
+function registeredPath() {
+    // RELAY_BOARD_REGISTRY_DIR 测试隔离；XDG_DATA_HOME 标准兜底；缺省与 hub.json 同目录
+    const base = process.env.RELAY_BOARD_REGISTRY_DIR ||
+        process.env.XDG_DATA_HOME ||
+        path.join(os.homedir(), ".local", "share");
+    return path.join(base, "relay-board", "registered.json");
+}
+function isRelayProject(ppath) {
+    return fs.existsSync(path.join(ppath, ".relay", "plan.json"));
+}
+export function regUpsertProject(projectPath, source = "auto") {
+    // 项目自报：upsert 按 path 去重；非接力项目（无 .relay/plan.json）拒收
+    const ppath = path.resolve(projectPath);
+    if (!isRelayProject(ppath))
+        return false;
+    const rows = readJson(registeredPath(), []);
+    const list = Array.isArray(rows)
+        ? rows.filter((r) => r && typeof r === "object" && typeof r.path === "string")
+        : [];
+    const rest = list.filter((r) => r.path !== ppath);
+    rest.push({ name: path.basename(ppath), path: ppath, source, at: st.nowIso() });
+    fs.mkdirSync(path.dirname(registeredPath()), { recursive: true });
+    fs.writeFileSync(registeredPath(), JSON.stringify(rest), "utf-8");
+    return true;
+}
+export function regRemoveProject(projectPath) {
+    // 面板手动清理：移除注册条目（项目下次调用工具会自动重新注册——自报语义使然）
+    const ppath = path.resolve(projectPath);
+    const rows = readJson(registeredPath(), []);
+    const list = Array.isArray(rows) ? rows : [];
+    const rest = list.filter((r) => r && r.path !== ppath);
+    if (rest.length === list.length)
+        return false;
+    fs.mkdirSync(path.dirname(registeredPath()), { recursive: true });
+    fs.writeFileSync(registeredPath(), JSON.stringify(rest), "utf-8");
+    return true;
+}
+export function regListProjects() {
+    // 陈旧自净：路径已无 .relay/plan.json 的条目不再出现（落盘保留，项目回迁即复活）
+    const rows = readJson(registeredPath(), []);
+    const list = Array.isArray(rows) ? rows : [];
+    return list.filter((r) => r && typeof r.path === "string" && isRelayProject(r.path));
 }
 function loadBoardConfig(relayDir) {
     const parsed = readJson(path.join(relayDir, "config.json"), {});
@@ -287,10 +334,47 @@ export function discoverProjects(relayDir) {
     scanCache.at = now;
     return rows;
 }
+export function discoverAllProjects(relayDir) {
+    // 发现 = 扫描 ∪ 注册：扫描兜底 scan_roots 内的项目，注册覆盖任意目录的项目自报。
+    // 同名冲突扫描优先（先入 Map）；合并结果回写发现缓存（cachedProjects 消费）。
+    const found = new Map();
+    for (const r of discoverProjects(relayDir)) {
+        found.set(String(r.name), { ...r, source: "scan" });
+    }
+    for (const r of regListProjects()) {
+        if (found.has(String(r.name)))
+            continue;
+        const overview = readJson(path.join(r.path, ".relay", "board.json"), {}) || {};
+        let mtime = 0;
+        try {
+            mtime = fs.statSync(path.join(r.path, ".relay", "plan.json")).mtimeMs / 1000;
+        }
+        catch {
+            /* 不可达置底 */
+        }
+        found.set(String(r.name), {
+            name: r.name,
+            path: r.path,
+            status: overview.status ?? "-",
+            stage: overview.stage ?? "-",
+            percent: overview.percent ?? 0,
+            done: overview.done ?? 0,
+            total: overview.total ?? 0,
+            heartbeat_age: overview.heartbeat_age ?? null,
+            alert: Boolean(overview.alert),
+            mtime,
+            source: r.source || "auto",
+        });
+    }
+    const rows = [...found.values()].sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+    scanCache.data = rows;
+    scanCache.at = Date.now() / 1000;
+    return rows;
+}
 function cachedProjects(relayDir, ttl = 10.0) {
     if (scanCache.data === null || Date.now() / 1000 - scanCache.at > ttl) {
         try {
-            discoverProjects(relayDir);
+            discoverAllProjects(relayDir);
         }
         catch {
             // 发现失败看板照常服务单项目
@@ -448,6 +532,22 @@ export function makeServer(host, port, relayDir) {
                     /* 本就没有 */
                 }
             }, 0);
+            return;
+        }
+        if (name === "/api/unregister" && req.method === "POST") {
+            // 面板手动清理注册条目（source=scan 的扫描条目无注册可删 → ok=false）
+            let body = "";
+            req.on("data", (c) => (body += c));
+            req.on("end", () => {
+                let target = "";
+                try {
+                    target = String(JSON.parse(body || "{}").path || "");
+                }
+                catch {
+                    /* 非法 body 按空处理 */
+                }
+                send(200, pyJson({ ok: target ? regRemoveProject(target) : false }));
+            });
             return;
         }
         if (name === "/" || name === "/index.html" || name === "/board.html") {

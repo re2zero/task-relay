@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.0 — 2026-11-28（看板服务发现：自报注册 + 常驻化）
+
+- **项目自报注册（公子拍板：不加工具，被调即注册）**：`relay_*` 九个 MCP 工具任一被调，当前项目自动 upsert 进机器级注册表 `~/.local/share/relay-board/registered.json`（`RELAY_BOARD_REGISTRY_DIR`/`XDG_DATA_HOME` 可覆盖；无 `.relay/plan.json` 的项目拒收；upsert 按 path 去重）。注册表与活进程注册表（hub.json）分离、持久。
+- **发现 = 扫描 ∪ 注册**：`discoverAllProjects` 取并集——扫描兜底 `board.scan_roots` 内的老项目，注册覆盖任意目录（dtk-gpui 在 `~/deeprs` 这类扫描根外项目由此可见）；同名冲突扫描优先；合并结果回写 10s 发现缓存。注册条目带 source（auto/manual/scan），面板按来源显示清理按钮。
+- **Hub 随宿主常驻**：relay-mcp 启动时幂等拉起看板守护（`hubStart` 已存活则跳过；失败仅 stderr 记日志不影响工具）——宿主在，看板就在，不再依赖手动 `board start`。`board start/stop/status` 与常驻守护共用同一注册表，语义不变。
+- **面板手动清理**：总览项目卡右上角 ✕（仅 auto/manual 来源显示）→ `POST /api/unregister`；扫描发现的条目不可删（ok=false）。移除后项目下次调用接力工具自动重新注册——自报语义使然，面板提示已写明。
+- **测试**：board.test.ts 增注册表两例（upsert 幂等/拒收/清理/陈旧自净；合并发现与扫描优先），116 例全绿。
+
+## 0.10.0 — 2026-11-28（全量 TS 重写切换）
+
+- **node 单运行时，python 内核退役**：`ts/src` 全 17 模块 + `relay.ts` 入口（零运行时依赖、NodeNext/strict、node:test），切换前以双引擎逐字对比 + 旧黄金样本（43 份）证明与 0.x python 行为逐字节一致，切换后以 `tools/make-golden.mjs` 重生成 TS 基线。`core/`、python 测试、make-golden.py 退役；CI 收敛单 ts 矩阵（node 18/22）；e2e 仅 ts 引擎。
+- **入口全面换 node**：hooks.json（`${CLAUDE_PLUGIN_ROOT}/scripts/relay.js`）、命令/技能/relay-chain.sh/bitfun install.sh 文案、relay-mcp spawn node relay.js（process.execPath，免 nvm PATH）；`tools/sync-core.sh` 改同步 ts/dist/src 构建产物（安装免构建）；适配器 scripts 补 `package.json`（type:module，node<22 解析 ESM 必需，系统 /usr/bin/node v20 实弹复验）。
+- **修复**：loadProfile 搜索路径多跳一级（适配器 scripts 布局找不到 profile）；runs.jsonl 序列化对齐 python（pyJson + 浮点 secs）；status 布尔输出 True/False（pyBool）；CHAIN_CMD 双写引擎名 wart；无头命令显式 `--mode yolo`（无人值守全权，公子要求默认完全访问）；`/relay` 命令 `$ARGUMENTS` 提为独立显式行 + 空值兜底 status + 自然语言语义兜底两级分发。
+
 ## 0.9.0 — 2026-11-28（Node MCP 控制面）
 
 - **relay MCP 控制面（trellis 调研驱动，去 Python 化第一步）**：新增 `adapters/zcode-plugin/scripts/relay-mcp.mjs`——零依赖 Node 单文件（无构建步骤），MCP stdio（newline-delimited JSON-RPC）暴露 9 个结构化工具（status / next_task / task_add / task_claim / task_verify / task_set / note / handoff / digest），全部壳出已验证的 relay.py（Python 内核不动，无头/CLI Bash 路径不变）。plugin.json 增 `mcpServers`（`command:"node"` + `${CLAUDE_PLUGIN_ROOT}` + `cwd:${CLAUDE_PROJECT_DIR}`）——实证 ZCode 安装时把 `node` 改写为自家内置 runtime（android-emulator 同款机制），nvm PATH 风险不存在；服务器 spawn relay.py 时钉死 `ZCODE_PROJECT_DIR=<cwd>`（`project_root()` 环境变量优先于 cwd，防宿主多开继承串项目）。`task_set` 对 blocked 强制 reason；无 `.relay/` 一律 isError 引导 init，不诱导空调用；verify 超时 10min。trellis 0.6.7 调研结论（存档）：其产品是 Node 但钩子仍是 Python（`{{PYTHON_CMD}}` 占位符）、ZCode 被它归为 pull 型无钩子平台、task.json 账本无锁——本插件钩子集成与并发加固均领先，二者互补。

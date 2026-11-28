@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RELAY_JS = path.join(HERE, "relay.js");
-const SERVER_INFO = { name: "relay", version: "0.10.0" };
+const SERVER_INFO = { name: "relay", version: "0.11.0" };
 const PROTOCOL_VERSION = "2024-11-05";
 
 // --------------------------------------------------------------------------- #
@@ -218,6 +218,11 @@ async function callTool(name, args) {
       text: `${cwd} 下没有 .relay/——先让模型在项目根运行 relay.js init（或 /relay init）建立接力，再用本工具。`,
     };
   }
+  // 项目自报：工具被调即注册到看板（尽力而为，不影响工具结果）
+  try {
+    const board = await import("./relay_core/board.js");
+    board.regUpsertProject(cwd, "auto");
+  } catch { /* 注册失败看板少一项而已 */ }
   return runRelay(payload, cwd, tool.timeoutMs);
 }
 
@@ -278,5 +283,14 @@ rl.on("line", (line) => {
   }
   // 无 id 的 notification（initialized 等）静默
 });
+
+// Hub 常驻化：MCP 随宿主启动时确保看板守护在场（幂等，已存活则跳过）。
+// 失败不影响 MCP 工具——看板是旁路服务。
+try {
+  const board = await import("./relay_core/board.js");
+  await board.hubStart();
+} catch (err) {
+  process.stderr.write(`[relay-mcp] 看板守护未拉起（不影响工具）：${err?.message || err}\n`);
+}
 
 process.stderr.write(`[relay-mcp] 就绪：${Object.keys(TOOLS).length} 工具，内核 ${RELAY_JS}\n`);

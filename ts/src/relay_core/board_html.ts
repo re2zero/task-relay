@@ -127,10 +127,14 @@ const SHELL = `<!doctype html>
   .foot { color: var(--dim); font-size: 12px; margin-top: 18px; }
   .pcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
             gap: 12px; margin-top: 14px; }
-  .pcard { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  .pcard { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
            padding: 14px 16px; cursor: pointer; }
   .pcard:hover { border-color: var(--accent); }
   .pcard h3 { margin: 0 0 6px; font-size: 15px; }
+  .unreg { position: absolute; top: 8px; right: 8px; border: none; background: none;
+           color: var(--dim); cursor: pointer; font-size: 13px; padding: 2px 7px;
+           border-radius: 5px; line-height: 1.2; }
+  .unreg:hover { color: #e5534b; background: rgba(229,83,75,.14); }
   .pcard .row { display: flex; align-items: center; gap: 10px; margin-top: 6px;
                 font-size: 12px; color: var(--dim); }
   .stopped { border: 1px solid var(--line); background: var(--card); border-radius: 10px;
@@ -287,6 +291,7 @@ function renderStopped() {
 function renderOverview(projects) {
   const cards = projects.map(p => \`
     <div class="pcard" onclick="gotoView('\${esc(p.name)}')">
+      \${p.source && p.source !== "scan" ? '<button class="unreg" title="移出看板（项目下次调用接力工具会自动重新注册）" onclick="event.stopPropagation();unregCard(\\'' + esc(p.path) + '\\')">✕</button>' : ""}
       <h3>\${esc(p.name)}
         <span class="badge \${p.status === "done" ? "ok" : p.status === "active" ? "" : "bad"}">\${esc(p.status)}</span>
         \${p.alert ? '<span class="badge bad">ALERT</span>' : ""}</h3>
@@ -305,6 +310,11 @@ function renderOverview(projects) {
   <div class="foot">点击项目卡进入其看板 · 左侧栏随时切换 · 停止服务在左下角</div>\`;
 }
 /* ---------- 项目视图 ---------- */
+async function unregCard(p) {
+  if (!confirm("把该项目移出看板？（项目下次调用接力工具会自动重新注册）")) return;
+  await fetch("api/unregister", {method: "POST", body: JSON.stringify({path: p})});
+  location.reload();
+}
 function hbCls(d) { return (d.heartbeat_age == null || d.heartbeat_age > 2700) ? "stale" : "live"; }
 function stepper(d) {
   const idx = (d.stages || []).indexOf(d.stage || "-");

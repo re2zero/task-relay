@@ -193,6 +193,62 @@ test("hub 生命周期：start 幂等 / http 路由 / api/stop 受控停机", as
   delete process.env.RELAY_BOARD_REGISTRY;
 });
 
+// --------------------------------------------------------------------------- #
+// 项目注册表：relay_* 工具自报（upsert）/ 面板清理 / 发现 = 扫描 ∪ 注册          #
+// --------------------------------------------------------------------------- #
+
+test("注册表：自报 upsert、非接力项目拒收、清理、陈旧自净", () => {
+  const regDir = path.join(os.tmpdir(), `relay-reg-test-${process.pid}`);
+  process.env.RELAY_BOARD_REGISTRY_DIR = regDir;
+  try {
+    const proj = makeLabProject("reg-alpha", 50);
+    assert.equal(board.regUpsertProject(proj, "auto"), true);
+    // upsert 幂等（同 path 去重）
+    board.regUpsertProject(proj, "manual");
+    assert.equal(board.regListProjects().length, 1);
+    assert.equal(board.regListProjects()[0].source, "manual");
+    // 非接力项目拒收
+    assert.equal(board.regUpsertProject("/nonexistent-no-relay"), false);
+    // 发现 = 扫描 ∪ 注册：reg-alpha 不在任何扫描根下也可见，带 source
+    const rows = board.discoverAllProjects();
+    const hit = rows.find((r) => r.name === "reg-alpha");
+    assert.ok(hit, "注册项目应被发现");
+    assert.equal(hit.source, "manual");
+    // 面板清理
+    assert.equal(board.regRemoveProject(proj), true);
+    assert.equal(board.regRemoveProject(proj), false); // 再删 = 无此条目
+    assert.equal(board.discoverAllProjects().some((r) => r.name === "reg-alpha"), false);
+    // 陈旧自净：条目在但项目已删 → 不出现
+    board.regUpsertProject(proj, "auto");
+    fs.rmSync(proj, { recursive: true, force: true });
+    assert.equal(board.regListProjects().length, 0);
+  } finally {
+    delete process.env.RELAY_BOARD_REGISTRY_DIR;
+    fs.rmSync(regDir, { recursive: true, force: true });
+  }
+});
+
+test("发现合并：同名冲突扫描优先", () => {
+  const regDir = path.join(os.tmpdir(), `relay-reg-test-${process.pid}`);
+  process.env.RELAY_BOARD_REGISTRY_DIR = regDir;
+  try {
+    // 扫描根下的 alpha（扫描通道）与注册表里的 beta（注册通道）
+    const labRoot = path.join(os.tmpdir(), "relay-board-lab");
+    writeRelayFile("config.json", JSON.stringify({ board: { scan_roots: [labRoot] } }));
+    const alpha = makeLabProject("alpha", 100);
+    const beta = makeLabProject("beta-elsewhere", 0);
+    board.regUpsertProject(beta, "auto");
+    const rows = board.discoverAllProjects();
+    const a = rows.find((r) => r.name === "alpha");
+    assert.ok(a, "扫描项目 alpha 应被发现：rows=" + JSON.stringify(rows.map((r) => r.name)));
+    assert.equal(a!.source, "scan"); // 扫描条目标记 scan
+    assert.ok(rows.find((r) => r.name === "beta-elsewhere"), "注册通道覆盖扫描根外");
+  } finally {
+    delete process.env.RELAY_BOARD_REGISTRY_DIR;
+    fs.rmSync(regDir, { recursive: true, force: true });
+  }
+});
+
 after(() => {
   fs.rmSync(path.join(os.tmpdir(), "relay-board-lab"), { recursive: true, force: true });
 });

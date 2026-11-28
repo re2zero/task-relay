@@ -1,0 +1,5 @@
+{
+  "board": {
+    "scan_roots": ["~/projects", "~/deeprs"]
+  }
+}
