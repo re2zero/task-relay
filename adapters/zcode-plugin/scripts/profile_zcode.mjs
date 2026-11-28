@@ -20,7 +20,9 @@ export const PROFILE = new Profile({
   schedule_mode: "headless", // 缺省续链仍是无头链
   session_tool: true, // 交互会话可用 ListProjects/CreateSession/WaitSessions
   headless_cmd:
-    // --mode yolo 显式全权：无头链停在授权上就断了（公子要求默认完全访问）
-    'node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "{prompt}" --mode yolo --cwd "{cwd}"',
+    // --mode yolo + --surface terminal：从桌面会话内拉链时，无头会话缺省被接管的
+    // desktop surface 管权限（yolo 被无视仍弹授权，dtk-gpui 实弹踩中）；terminal
+    // 面权限由 CLI 自判，yolo 生效免授权。代价：会话不上界面列表，过程透明度由看板承担。
+    'node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "{prompt}" --mode yolo --surface terminal --cwd "{cwd}"',
   cross_session_read: "ReadSessionContext",
 });

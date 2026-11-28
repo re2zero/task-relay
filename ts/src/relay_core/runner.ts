@@ -38,10 +38,13 @@ export const ROUND_PROMPT_DEFAULT =
 
 // 无头开新会话贴提示词的预设（与各宿主 profile 的 headless_cmd 一致）
 export const PRESETS: Record<string, string> = {
-  // --mode yolo 显式钉死全权：--prompt 虽默认 yolo，但环境策略/版本演进可能变，
-  // 无人值守链停在授权上就断了（公子要求无头会话默认完全访问）
+  // --mode yolo 显式钉死全权：--prompt 虽默认 yolo，但环境策略/版本演进可能变。
+  // --surface terminal：从桌面会话内拉链时，无头会话缺省被接管的 desktop surface
+  // 管权限——yolo 被无视仍弹授权（dtk-gpui 实弹踩中，公子被迫点授权）；terminal
+  // 面权限由 CLI 自判，yolo 生效免授权。代价：会话不上界面列表——接力过程透明度
+  // 由看板（泳道/心跳/轮次）+ runs.jsonl + journal 承担。
   zcode:
-    'node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "{prompt}" --mode yolo --cwd "{cwd}"',
+    'node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "{prompt}" --mode yolo --surface terminal --cwd "{cwd}"',
   claude: 'cd "{cwd}" && "${CLAUDE_BIN:-claude}" -p "{prompt}"',
   bitfun: 'cd "{cwd}" && "${BITFUN_BIN:-openbitfun}" exec "{prompt}" --auto',
 };
