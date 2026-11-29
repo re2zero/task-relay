@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RELAY_JS = path.join(HERE, "relay.js");
-const SERVER_INFO = { name: "relay", version: "0.12.0" };
+const SERVER_INFO = { name: "relay", version: "0.9.0" };
 const PROTOCOL_VERSION = "2024-11-05";
 
 // --------------------------------------------------------------------------- #

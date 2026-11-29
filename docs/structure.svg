@@ -23,7 +23,7 @@
   <text x="340" y="100" text-anchor="middle" class="h1">适配器（adapters/）</text>
   <rect x="30"  y="110" width="200" height="52" rx="8" class="box"/>
   <text x="130" y="131" text-anchor="middle" class="h2">zcode-plugin</text>
-  <text x="130" y="150" text-anchor="middle" class="s">钩子注入 · /relay · 已验证</text>
+  <text x="130" y="150" text-anchor="middle" class="s">钩子注入 · /relay · MCP 11 工具 · 已验证</text>
   <rect x="245" y="110" width="190" height="52" rx="8" class="box"/>
   <text x="340" y="131" text-anchor="middle" class="h2">claude-code-plugin</text>
   <text x="340" y="150" text-anchor="middle" class="s">同形钩子 · 未实测</text>
@@ -36,8 +36,8 @@
   <line x1="550" y1="162" x2="430" y2="196" stroke="#8a99ab"/>
 
   <rect x="90" y="200" width="500" height="66" rx="8" class="core"/>
-  <text x="340" y="224" text-anchor="middle" class="h1">core/（宿主无关规范源）</text>
-  <text x="340" y="246" text-anchor="middle" class="s">PROTOCOL.md 协议 · relay.js 账本+钩子 · relay-chain.sh 无头链</text>
+  <text x="340" y="224" text-anchor="middle" class="h1">ts/src/relay_core/（宿主无关内核，构建产物同步进适配器）</text>
+  <text x="340" y="246" text-anchor="middle" class="s">relay.js 账本+钩子+无人值守 run · relay-mcp.mjs MCP 面（ZCode） · watchdog L2 监护</text>
 
   <line x1="340" y1="266" x2="340" y2="296" stroke="#4a8f4a" stroke-width="1.5"/>
 

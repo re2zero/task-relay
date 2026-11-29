@@ -10,15 +10,11 @@
 #   6) watchdog：status / dry-run 判活 / 真实拉链 / 额度用尽 ALERT / reset
 #   7) 自清理并打印汇总；任一断言失败即退出非零（验收命令带 pipefail，尾管道不吞失败）
 #
-# 用法：bash tests/e2e_pipeline.sh（0.10.0 起仅 TS 引擎；E2E_ENGINE 同义）
+# 用法：bash tests/e2e_pipeline.sh（0.10.0 起仅 TS 引擎）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENGINE="${1:-${E2E_ENGINE:-ts}}"
-case "$ENGINE" in
-    ts) RELAY_CMD=(node "$ROOT/ts/dist/src/relay.js") ;;
-    *) printf '未知引擎：%s（0.10.0 起仅 ts，python 内核已退役）\n' "$ENGINE" >&2; exit 1 ;;
-esac
+RELAY_CMD=(node "$ROOT/ts/dist/src/relay.js")
 LAB="$(mktemp -d "${TMPDIR:-/tmp}/relay-e2e.XXXXXX")"
 PASS=0
 SPAWNED_PID=""
@@ -223,4 +219,4 @@ has "$out" "OnUnitActiveSec=5min" "watchdog install dry-run 生成 timer"
 has "$out" "Environment=PATH=" "unit 携带 PATH（node 解析）"
 
 echo "== [7/7] 演练完成 =="
-printf '\nE2E 结果（引擎 %s）：%d 项通过，0 失败（临时 lab 已自清理）\n' "$ENGINE" "$PASS"
+printf '\nE2E 结果（引擎 ts）：%d 项通过，0 失败（临时 lab 已自清理）\n' "$PASS"
