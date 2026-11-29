@@ -314,7 +314,9 @@ export function discoverProjects(relayDir?: string | null): Record<string, any>[
           const name = path.basename(cur);
           const dataPath = path.join(cur, ".relay", "board.json");
           const overview = readJson(dataPath, {}) || {};
-          const entry = found.get(name) || {
+          // 去重键用绝对路径：不同目录的同名项目都是独立卡片（0.12.0 前 name 键
+          // 会互相顶掉——同名遮蔽）
+          const entry = found.get(cur) || {
             name, path: cur,
             status: "-", stage: "-", percent: 0, done: 0, total: 0,
             heartbeat_age: null as number | null, alert: false, mtime: 0,
@@ -327,7 +329,7 @@ export function discoverProjects(relayDir?: string | null): Record<string, any>[
           entry.heartbeat_age = overview.heartbeat_age ?? null;
           entry.alert = Boolean(overview.alert);
           entry.mtime = fs.statSync(planJson).mtimeMs / 1000;
-          found.set(name, entry);
+          found.set(cur, entry);
         }
         if (dep >= depth) continue;
         for (const entryName of fs.readdirSync(cur)) {
@@ -352,13 +354,15 @@ export function discoverProjects(relayDir?: string | null): Record<string, any>[
 
 export function discoverAllProjects(relayDir?: string | null): Record<string, any>[] {
   // 发现 = 扫描 ∪ 注册：扫描兜底 scan_roots 内的项目，注册覆盖任意目录的项目自报。
-  // 同名冲突扫描优先（先入 Map）；合并结果回写发现缓存（cachedProjects 消费）。
+  // 去重键 = 绝对路径（0.12.0）：同名不同目录的项目互不遮蔽，注册条目不再被
+  // 同名扫描项顶掉；同一路径扫描与注册并存时扫描优先（数据更全）。合并结果
+  // 回写发现缓存（cachedProjects 消费）。
   const found = new Map<string, Record<string, any>>();
   for (const r of discoverProjects(relayDir)) {
-    found.set(String(r.name), { ...r, source: "scan" });
+    found.set(String(r.path), { ...r, source: "scan" });
   }
   for (const r of regListProjects()) {
-    if (found.has(String(r.name))) continue;
+    if (found.has(String(r.path))) continue;
     const overview = readJson(path.join(r.path, ".relay", "board.json"), {}) || {};
     let mtime = 0;
     try {
@@ -366,7 +370,7 @@ export function discoverAllProjects(relayDir?: string | null): Record<string, an
     } catch {
       /* 不可达置底 */
     }
-    found.set(String(r.name), {
+    found.set(String(r.path), {
       name: r.name,
       path: r.path,
       status: overview.status ?? "-",

@@ -157,6 +157,8 @@ function baseEnv(tmp: string): Record<string, string | undefined> {
   env.ZCODE_PROJECT_DIR = tmp;
   // 看板注册表指向不存在的路径：金样输出与机器上真实 Hub 解耦（确定性）
   env.RELAY_BOARD_REGISTRY = path.join(os.tmpdir(), "relay-golden-registry.json");
+  // 0.12.0 handoff 代码级拉链的测试逃生口：回放绝不真 spawn runner 链
+  env.RELAY_NO_SPAWN = "1";
   return env;
 }
 

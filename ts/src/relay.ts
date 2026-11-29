@@ -7,6 +7,7 @@
 
 import fs from "node:fs";
 import * as audit from "./relay_core/audit.js";
+import * as board from "./relay_core/board.js";
 import * as cli from "./relay_core/cli.js";
 import * as contract from "./relay_core/contract.js";
 import * as engine from "./relay_core/engine.js";
@@ -56,7 +57,8 @@ const DOC = `relay —— 「任务规划 → 自动完成 → 会话接力」�
   migrate            从旧版 PLAN.md 刮取生成 plan.json 任务账本
   audit T1           手动起独立审计会话重审任务（结论落 .relay/audit/<id>-N.md）
   digest             打印轻量计划锚点（无钩子宿主首条消息前置注入用）
-  handoff [路径]     登记本会话交接文档（缺省取 journal/ 最新一篇 HANDOFF）
+  handoff [路径]     登记本会话交接文档（缺省取 journal/ 最新一篇 HANDOFF）；
+                     auto_relay 开启时直接拉起无人值守接力链（RELAY_NO_SPAWN=1 可关闭）
   skip               声明本会话与计划无关（Stop 钩子不再提醒）
   next               打印接力简报（新会话的接力入口）
   auto [on|off|delay N]  查看/设置自动接力（交接后自动开新会话）
@@ -164,10 +166,23 @@ async function main(): Promise<void> {
       die(`未找到 ${st.statePath()}：先在项目根运行 init 初始化接力。`);
     }
     const rc = await TABLE[cmd](rest, ctx);
+    selfReport();
     if (typeof rc === "number" && rc) process.exit(rc);
     return;
   }
   die(`未知子命令：${cmd}（见 --help）`);
+}
+
+function selfReport(): void {
+  // 项目自报注册（0.12.0 根修）：凡 CLI 子命令成功跑完且 plan.json 在，即 upsert
+  // 到看板注册表——Bash 直调（/relay 命令路径）与 MCP spawn 全覆盖，杜绝
+  // 「计划建好了面板没有」的漏注册。放命令出口而非 savePlan 内部：board 与 plan
+  // 互相 import 会成环；放 process.exit 之前必须同步执行。失败静默（看板是旁路）。
+  try {
+    board.regUpsertProject(st.projectRoot(), "auto");
+  } catch {
+    /* 注册失败看板少一项而已 */
+  }
 }
 
 main().catch((err) => {

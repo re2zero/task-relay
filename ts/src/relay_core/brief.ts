@@ -135,20 +135,22 @@ export function autoRelayNotice(state: st.State, caps?: Caps | null, hint?: stri
 }
 
 export function brokenChainText(state: st.State, caps?: Caps | null, hint?: string | null): string {
-  // Stop 断链防护文案：交接已登记但续作未启动，按宿主能力给出补救动作
+  // Stop 断链防护文案：交接已登记但续作未启动，按宿主能力给出补救动作。
+  // 通道优先级铁律（0.12.0 钉死）：headless 无头链永远在 session-tool 之前——
+  // Stop 压力下模型看到的第一指令必须是拉无头链；session-tool 界面会话
+  // （CreateSession 必向用户弹授权）降为末位看管通道，绝不自动选用。
   if (process.env.RELAY_NO_AUTO === "1") {
     return "【会话接力】交接已登记；接力续作由无人值守执行器（run 循环）负责，本会话可以直接结束。";
   }
   const script = hint || FALLBACK_HINT;
   const mode = scheduleMode(caps);
-  if (sessiontool.available(caps)) {
-    return sessiontool.stopGuide(caps);
-  }
-  if (mode === "headless") {
+  if (mode === "headless" || sessiontool.available(caps)) {
     return (
       "【会话接力】交接已登记，但接力链尚未启动。请在项目根立即运行：\n" +
       `  ${CHAIN_CMD.replace("{script}", script)}\n` +
-      "拉起后即可结束本会话；无法运行时告知用户开新会话说「接力」。"
+      "拉起后即可结束本会话（正常情况下 handoff 登记时已由脚本直接拉链，看到本提示说明拉链失败）。\n" +
+      "不要用 CronCreate/排程工具自续链（实证：自动化会话无权再排程，且 prompt 会塞回当前会话）；" +
+      "不要调 CreateSession 开桌面会话（必向用户弹授权）；无法运行后台命令时告知用户开新会话说「接力」。"
     );
   }
   if (mode === "cron-tool") {

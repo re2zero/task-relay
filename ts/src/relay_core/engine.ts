@@ -10,6 +10,7 @@ import * as plan from "./plan.js";
 import * as capsMod from "./capabilities.js";
 import type { Caps } from "./capabilities.js";
 import * as st from "./state.js";
+import * as watchdog from "./watchdog.js";
 import { block, deny, inject, silent } from "./contract.js";
 import type { CanonicalEvent, Payload, Response } from "./contract.js";
 
@@ -37,7 +38,31 @@ export async function hookSessionStart(pl: Payload, caps: Caps, hint: string | n
     const entry = st.registerSession(state, pl.session_id);
     const created = (state.sessions || []).length > nBefore;
     const autoWake = Boolean(state.pending_auto_relay);
-    if (created) state.pending_auto_relay = false;
+    if (created) {
+      state.pending_auto_relay = false;
+      if (autoWake) {
+        // 通道记账：本会话抢答了接力唤醒——cron/desktop/手工开会话都会到这，
+        // 事后可审计是哪条通道响应了自动接力
+        state.last_wakeup = {
+          at: st.nowIso(),
+          via: "session-start",
+          session_id: pl.session_id || null,
+        };
+      }
+      // 僵尸清扫：超 24h 仍 active 且无交接的旧会话视为已消亡
+      // （进程不在即无争用；崩溃/失联会话不再永久挂账本）
+      const cut = Date.now() - 24 * 3600 * 1000;
+      for (const old of state.sessions || []) {
+        const started = old.started ? Date.parse(old.started) : NaN;
+        if (
+          old.status === "active" && Number.isFinite(started) && started < cut &&
+          (old.session_id || "") !== (pl.session_id || "")
+        ) {
+          old.status = "skipped";
+          old.ended = old.ended || st.nowIso();
+        }
+      }
+    }
     const reason = pl.reason || "startup";
     if (state.status !== "active") {
       st.saveState(state);
@@ -71,6 +96,15 @@ export async function hookStop(pl: Payload, caps: Caps, hint: string | null): Pr
 
   // 断链防护：交接已登记，但接力续作还没启动——按宿主能力补上再走
   if (s !== null && s.handoff && state.pending_auto_relay) {
+    // 通道钉死：链活着（代码级拉链已生效）→ 不拦不催，清防重位直接放行结束
+    if (watchdog.chainBusy()) {
+      return st.stateLock(async () => {
+        state.pending_auto_relay = false;
+        state.last_wakeup = { at: st.nowIso(), via: "stop-chain-active" };
+        st.saveState(state);
+        return null;
+      });
+    }
     return stopEmit(strict, caps, brief.brokenChainText(state, caps, hint));
   }
 

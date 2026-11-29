@@ -75,11 +75,22 @@ test("brokenChainText：NO_AUTO 交给 runner", () => {
   assert.ok(text.includes("由无人值守执行器（run 循环）负责"));
 });
 
-test("brokenChainText：session-tool 降级为看管通道（无头链优先）", () => {
+test("brokenChainText：headless 无头链是第一指令（0.12.0 铁律）", () => {
   const state = { project: "p", current_milestone: "M1", sessions: [] };
-  const text = brief.brokenChainText(state, ZCODE_CAPS, null);
-  assert.ok(text.includes("【session-tool】交接已登记但续作未启动"));
-  assert.ok(text.includes("逐字重放三元组"));
+  const text = brief.brokenChainText(state, ZCODE_CAPS, "node relay.js");
+  // 无头链指令在前，session-tool/cron 指引绝不出现——Stop 压力下第一动作必须拉链
+  assert.ok(text.includes("nohup node relay.js run --max 8 >> .relay/chain.log 2>&1 &"));
+  assert.ok(text.includes("不要用 CronCreate/排程工具自续链"));
+  assert.ok(text.includes("不要调 CreateSession 开桌面会话"));
+  assert.ok(!text.includes("【session-tool】"));
+});
+
+test("brokenChainText：cron-tool 宿主保留单跳辅助分支", () => {
+  const state = { project: "p", current_milestone: "M1", sessions: [] };
+  const caps = capsMod.merge({ schedule_mode: "cron-tool", session_tool: false });
+  const text = brief.brokenChainText(state, caps, "node relay.js");
+  assert.ok(text.includes("run --once"));
+  assert.ok(text.includes("CronCreate"));
 });
 
 test("brokenChainText：generic 宿主无可编程排程", () => {

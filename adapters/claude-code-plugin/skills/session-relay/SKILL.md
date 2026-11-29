@@ -1,6 +1,6 @@
 ---
 name: session-relay
-description: Agent 自动任务管理：任务规划（.relay/plan.json 任务账本）→ 自动完成（task/verify 认领验收闭环、无人值守 run）→ 会话接力（.relay/PLAN.md + journal/HANDOFF-NNN.md、SessionStart/Stop 钩子注入、自动排程新会话、/relay 命令）。当用户提到「接力、交接、handoff、relay、多会话、新会话继续、自动接力、上下文快满、被压缩、继续上次的工作、任务管理、下一个任务」，或任务含多个里程碑预计超出单会话上下文，或项目里存在 .relay/ 目录时使用。
+description: Agent 自动任务管理：需求分级与规划引导（小修直建 / 成体系需求走 new 变更包：澄清五问→提案→双门放行）→ 自动完成（task/verify 认领验收闭环、无人值守 run）→ 会话接力（.relay/PLAN.md + journal/HANDOFF-NNN.md、SessionStart/Stop 钩子注入、代码级拉链自动续链、/relay 命令）。当用户提到「接力、交接、handoff、relay、多会话、新会话继续、自动接力、上下文快满、被压缩、继续上次的工作、任务管理、下一个任务」，或表达新需求/要规划/建计划做某事，或任务含多个里程碑预计超出单会话上下文，或项目里存在 .relay/ 目录时使用。
 ---
 
 # 会话接力（Session Relay）——任务规划 → 自动完成 → 会话接力
@@ -18,6 +18,14 @@ description: Agent 自动任务管理：任务规划（.relay/plan.json 任务�
   journal/HANDOFF-NNN.md  每会话一篇的交接文档，编号递增，最新为准
   runs.jsonl              无人值守执行器逐轮日志
 ```
+
+## 节拍 0 · 需求分级（开工前先定路线，防「一句话直接开干」）
+
+接到新需求（不是「继续上次工作」）时，**先分级再动手**：
+
+- **快速路径**：一句话小修——≤3 个任务、改动路径清晰、无架构取舍。直接 `task add`（无账本时会自动建账，默认已过双门）→ `task claim` 开干。账本 `origin:"fast-path"` 留痕。
+- **完整路径（成体系需求必须走）**：多任务/多里程碑、架构取舍、新功能面、用户目标含糊——对齐 openspec 的 proposal→review→execute：`/relay new` 建变更包 → 把输出的**澄清问题逐条与用户澄清**、答案写进 proposal.md → 用户批准后 `/relay approve proposal` 过门 1 → 写 design.md + `task add` 建计划（lint 核对）→ 用户批准后 `/relay approve plan` 过门 2 → 才能领取/执行/无人值守。**门 2 未过，claim/next-task/run 一律被脚本拒绝**——这不是建议，是代码约束。
+- 判断拿不准时问用户一句「这个需求我建议先澄清+出方案（约两轮确认），还是直接开干？」，不要默默选快速路径。
 
 ## 会话节拍（协议核心，四拍）
 
@@ -63,14 +71,15 @@ node <relay.js> task done|blocked|todo T1
 - **收到 Stop 钩子的【会话接力】提示时**（任务做完停下来了但计划未完成）：按提示二选一——上下文仍充裕就直接继续提示里给出的「下一步精确动作」，不要停下等待指示；上下文将满才走交接三步。
 - 无人值守场景用 `run` 执行闭环（见下）。
 
-## 自动接力编排（交接登记后立即执行）
+## 自动接力编排（通道已钉死：脚本代码级拉链，不靠模型照文案执行）
 
-`handoff` 登记的输出**含「【自动接力】」时**，按其中给出的通道续链，不要等用户指示。通道由宿主能力决定：
+`handoff` 登记时（auto_relay 开启且计划未完成），**relay.js 会直接 spawn 无人值守接力链**（0.12.0 代码级拉链——通道不再依赖会话内模型照文案执行）：
 
-- **Claude Code（headless）**：无调度器工具——按指引运行 `node <relay.js> run --once`（或 core/relay-chain.sh）无头开新会话续作；无法运行时请用户开新会话说「接力」。
-- **皆无（manual）**：按指引请用户开新会话说「接力」。
-- **防重**：仅当 handoff 输出含【自动接力】才行动——防重位由脚本维护（handoff 置位、新会话开场自动清除），不要凭记忆重复排程；跑在无人值守 `run` 循环里时（环境有 RELAY_NO_AUTO=1）不要自行排程，链条归 runner。
+- 输出「**接力链已拉起（pid=N）**」或「**接力链已在运行**」：确认收尾即可——告知用户本会话可以关闭，**不要重复拉链、不要调排程工具**。链逐轮开无头会话认领任务推进，直到完成或熔断。
+- 输出**含【自动接力】指引**（代码拉链失败回退，罕见）：按指引续链——本宿主 headless 运行 `node <relay.js> run --once`；仍失败才请用户开新会话说「接力」。
+- **防重与记账**：防重位由脚本维护（拉链成功即清 `pending_auto_relay`；`last_wakeup` 字段记录哪条通道响应了唤醒）；runner 链有 `.relay/chain.lock` 链锁，重复拉起立即退出（rc=4）。跑在无人值守 `run` 循环里时（环境有 RELAY_NO_AUTO=1）不要自行排程，链条归 runner。
 - 计划完成（status=done）后不再续链；用户可用 `/relay auto off` 关闭、`/relay auto delay N` 调整间隔。
+- Stop 钩子断链提示（链没起来被拦回时）只给无头链指令——照做即可，不要走排程工具。
 
 ## 无人值守执行闭环
 
@@ -78,7 +87,7 @@ node <relay.js> task done|blocked|todo T1
 node <relay.js> run --max 8        # 认领→开无头会话执行→轮后验收→下一轮
 ```
 
-退出条件：任务账本全部 done / PLAN.md 顶部 `<!-- RELAY:EXIT -->` / state.json done / 最大轮数 / 连续 3 轮任务账本无变化（熔断）。逐轮日志 `.relay/runs.jsonl`。`relay-chain.sh` 是它的兼容入口。
+退出条件：任务账本全部 done / PLAN.md 顶部 `<!-- RELAY:EXIT -->` / state.json done / 最大轮数 / 连续 3 轮任务账本无变化（熔断）/ 账本未过门 2（阶段 clarify/design/plan，rc=6）。逐轮日志 `.relay/runs.jsonl`，链日志 `.relay/chain.log`。`relay-chain.sh` 是旧环境兼容脚本（纯 shell 循环，绕开链锁与预算熔断；无人值守一律 `relay.js run`）。
 
 ## HANDOFF 模板
 
@@ -107,11 +116,13 @@ node <relay.js> run --max 8        # 认领→开无头会话执行→轮后验�
 
 ## 脚本速查
 
-钩子注入的简报里带有 `relay.js` 绝对路径；找不到时在插件安装缓存中定位：
+钩子注入的简报里带有 `relay.js` 绝对路径；找不到时在插件安装缓存中定位（`sort -V` 按版本号取最新）：
 
 ```bash
-SR=$(find ~/.claude/plugins ~/.zcode/cli/plugins/cache -path "*session-relay*/scripts/relay.js" 2>/dev/null | sort | tail -1)
+SR=$(find ~/.claude/plugins ~/.zcode/cli/plugins/cache -path "*session-relay*/scripts/relay.js" 2>/dev/null | sort -V | tail -1)
 node "$SR" init|status|next|handoff|skip|milestone M2|complete
+node "$SR" new "<目标>" --name x        # 变更包+澄清（成体系需求必走）
+node "$SR" approve proposal|plan        # 门禁放行（须用户明确同意）
 node "$SR" note "发现（带证据）"        # 追加 findings
 node "$SR" task add|list|done|blocked|todo|claim|verify   # 任务账本
 node "$SR" next-task                    # 下一个可执行任务

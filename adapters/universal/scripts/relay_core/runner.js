@@ -52,6 +52,7 @@ export const EXIT_MAX_ROUNDS = 2;
 export const EXIT_NO_PROGRESS = 3;
 export const EXIT_CHAIN_BUSY = 4;
 export const EXIT_BUDGET = 5;
+export const EXIT_GATE = 6;
 export const MAX_LANES = 8;
 export const ROUND_TIMEOUT_DEFAULT = 7200; // 轮级安全网超时（秒）——轮长本应由上下文容量决定（会话自会交接），此值只防「一直在动但绕圈」的病态循环
 export const ROUND_IDLE_DEFAULT = 900; // 轮级无进展超时（秒）——进程组 CPU 零增长判僵尸（权限卡死/死循环挂死）；0=禁用
@@ -560,6 +561,17 @@ export async function cmdRun(argv, ctx) {
     if (!st.tryFileLock("chain.lock")) {
         console.log("[chain] 已有无人值守链在运行（chain.lock 被占），本条不启动以防双链。");
         return EXIT_CHAIN_BUSY;
+    }
+    // 门禁执行侧强制：账本停在 clarify/design/plan（门2 未过）→ 拒跑。
+    // watchdog 同判据不拉链（action=gated），双保险防空转烧重启计数。
+    const gateDoc = plan.loadPlan();
+    if (gateDoc) {
+        const gate = plan.gateBlocked(gateDoc);
+        if (gate) {
+            console.log(`[chain] ${gate}`);
+            st.releaseFileLock("chain.lock");
+            return EXIT_GATE;
+        }
     }
     try {
         const cfg = runnerCfg();

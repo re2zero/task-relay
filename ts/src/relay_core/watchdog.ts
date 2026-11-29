@@ -2,6 +2,7 @@
 //
 // 判据全部是确定性信号（design 铁律）：
 // - 计划未完成：plan.json 有任务且非全 done，无 RELAY:EXIT，state 非 done；
+// - 门禁已过：账本 stage=clarify/design/plan（未过门2）不拉链，run 会拒跑；
 // - 链没在跑：``.relay/chain.lock`` 无存活持有者（runner 活着时持该锁）；
 // - 心跳超龄：``.relay/heartbeat`` 的 mtime 超过 ``watchdog.heartbeat_stale_secs``
 //   （缺省 600s；文件缺失视为无限超龄）。
@@ -35,7 +36,7 @@ export const LAUNCH_ARGS_DEFAULT = ["run", "--max", "8"];
 
 export const USAGE =
   "用法：watchdog <check|install|uninstall|status|reset> [--dry-run]\n" +
-  "  check        单次判定：计划未完 && 链锁空闲 && 心跳超龄 → 拉起链条\n" +
+  "  check        单次判定：计划未完 && 门禁已过 && 链锁空闲 && 心跳超龄 → 拉起链条\n" +
   "  install      安装 systemd user timer（5min；无 systemd 打印 crontab 行）\n" +
   "  uninstall    停用并移除 timer\n" +
   "  status       查看心跳/链锁/重启计数/ALERT/定时器安装状态\n" +
@@ -237,17 +238,18 @@ function releaseCheckLock(): void {
 // 动作：拉起链条 / ALERT                                                       #
 // --------------------------------------------------------------------------- #
 
-function relayEntry(): string {
+export function relayEntry(): string {
   // dist/src/relay_core/watchdog.js → dist/src/relay.js（与 python 版 _relay_py 同构）
   return path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "relay.js");
 }
 
-function spawnChain(args: string[]): number {
-  // nohup 等价：脱离 watchdog 进程组拉起一条独立 runner 链，日志进 watchdog.log。
-  // 注意：调用前必须已释放 chain.lock 的探测句柄——runner 会自己抢同一文件，
-  // 父进程还持锁会导致子进程判「已有链在跑」直接退出。
+export function spawnChain(args: string[], logName: string = WATCHDOG_LOG): number {
+  // nohup 等价：脱离当前进程组拉起一条独立 runner 链（detached）。watchdog 重拉
+  // 与 handoff 代码级拉链共用——通道钉死在代码层，不再依赖会话内模型照文案执行。
+  // 注意：调用前必须确认 chain.lock 空闲（chainBusy() 为 false）——runner 会自己
+  // 抢同一文件，父进程还持锁会导致子进程判「已有链在跑」直接退出。
   const relayJs = relayEntry();
-  const logPath = path.join(st.relayDir(), WATCHDOG_LOG);
+  const logPath = path.join(st.relayDir(), logName);
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   const logf = fs.openSync(logPath, "a");
   try {
@@ -320,6 +322,12 @@ export async function checkOnce(opts: {
   if (kind === "notasks") return result("notasks", "任务账本为空，watchdog 不动作");
   if (kind === "done") {
     return result("done", "计划已完成（全 done 或已写 RELAY:EXIT），watchdog 不动作");
+  }
+  // 门禁判据：账本未过门2（clarify/design/plan 阶段）不拉链——run 会拒跑，
+  // 拉了只会空转烧重启计数（烧满误报 ALERT）
+  const gateMsg = plan.gateBlocked(doc!);
+  if (gateMsg) {
+    return result("gated", `无人值守不启动：${gateMsg}`);
   }
 
   if (!acquireCheckLock()) {

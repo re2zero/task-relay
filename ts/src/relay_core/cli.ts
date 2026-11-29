@@ -621,6 +621,11 @@ export function cmdNextTask(argv: string[], ctx?: Ctx | null): Promise<void> {
         return;
       }
       plan.releaseStaleClaims(doc);
+      const gate = plan.gateBlocked(doc);
+      if (gate) {
+        console.log(gate);
+        return;
+      }
       const t = plan.nextActionable(doc);
       if (!t) {
         const blocked = doc.tasks
@@ -795,7 +800,39 @@ export function cmdHandoff(argv: string[], ctx?: Ctx | null): Promise<void> {
       "收尾前确认 PLAN.md 的「当前焦点/下一步精确动作」已是最新——那是新会话的第一入口。\n" +
       "新会话里说「接力」或运行 /relay next 即可续作。";
     if (auto) {
-      tail += brief.autoRelayNotice(state, capsOf(ctx), hintOf(ctx));
+      // 通道钉死（代码级拉链）：auto_relay 开启时 CLI 直接 spawn 无头链，不再依赖
+      // 会话内模型照文案执行——relay.md 旧 CronCreate 文案、Stop 断链文案分歧导致的
+      // cron/desktop/同会话续跑抖动就此根除。spawn 失败才回退指引文案（仍置位
+      // pending_auto_relay，链没起来时 Stop 钩子会再拦）。
+      let launched: number | null = null;
+      let busy = false;
+      if (watchdog.chainBusy()) {
+        busy = true;
+      } else if (
+        process.env.RELAY_HEADLESS !== "1" &&
+        process.env.RELAY_NO_SPAWN !== "1" // 测试逃生口/显式关闭：不真拉链，走指引文案
+      ) {
+        try {
+          launched = watchdog.spawnChain(["run", "--max", "8"], "chain.log");
+        } catch {
+          launched = null; // spawn 异常 → 走回退文案
+        }
+      }
+      if (launched !== null || busy) {
+        await st.updateState((cur) => {
+          cur.pending_auto_relay = false; // 链已接管（或已在跑），防重位清掉
+          cur.last_wakeup = launched !== null
+            ? { at: st.nowIso(), via: "handoff-chain", pid: launched }
+            : { at: st.nowIso(), via: "already-running" };
+          return cur;
+        });
+        tail += launched !== null
+          ? `\n\n【自动接力】接力链已拉起（pid=${launched}，上限 8 轮）：无头会话逐轮认领任务推进，` +
+            "日志 .relay/chain.log。告知用户：接力链已启动，本会话可以关闭。"
+          : "\n\n【自动接力】接力链已在运行（chain.lock 被占）——续作由既有链接管，本会话可以关闭。";
+      } else {
+        tail += brief.autoRelayNotice(state, capsOf(ctx), hintOf(ctx));
+      }
     }
     const n = findings.countSessionFindings(state, s.n);
     if (n) {
@@ -848,8 +885,8 @@ export function cmdAuto(argv: string[], ctx?: Ctx | null): Promise<void> {
         "无人值守续链请用 run（无头会话逐轮推进）。";
     } else if (sm === "headless") {
       how =
-        "开启时每次交接登记后，模型自动拉起无人值守接力链（nohup … run）：" +
-        "无头会话逐轮认领任务推进，直到计划完成或熔断。";
+        "开启时每次交接登记后，脚本直接拉起无人值守接力链（代码级拉链，0.12.0）：" +
+        "无头会话逐轮认领任务推进，直到计划完成或熔断；拉链失败才回退指引文案。";
     } else {
       how = "开启时交接登记后会提示开新会话接力；本宿主无可编程排程，需人工开新会话。";
     }

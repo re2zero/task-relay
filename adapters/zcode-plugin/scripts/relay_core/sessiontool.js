@@ -41,17 +41,7 @@ export function handoffGuide(caps) {
         "session-tool 调用失败 → 回无头链 `relay.js run`，或请用户手动开新会话" +
         "说「接力」，不要停在半交接状态。");
 }
-export function stopGuide(caps) {
-    if (!available(caps)) {
-        return ("【session-tool】不可用（无头/runner 托管或宿主不支持）：" +
-            "接力由无头链或用户手动开新会话接管。");
-    }
-    return ("【session-tool】交接已登记但续作未启动。通道优先级：无人值守一律无头链 `relay.js run`" +
-        "（--mode yolo 全权免授权）；session-tool 界面会话必向用户弹权限确认，仅用户看管时用——" +
-        "若使用：ToolSearch 加载 → ListProjects 取 kind/projectId/sourceServerId → " +
-        "CreateSession **逐字重放三元组**（缺 sourceServerId 会越权失败）→ " +
-        "**告知用户需确认权限模式** → WaitSessions 确认入列；结论先落盘。" +
-        "失败回无头链 `relay.js run` 或请用户手动开新会话。");
-}
+// stopGuide 已删（0.12.0）：Stop 断链文案统一走无头链指令（brief.brokenChainText），
+// session-tool 只保留 handoffGuide 作看管模式附录。
 // os 保留占位（与 python 版 import 形状一致）
 export const _os = os;

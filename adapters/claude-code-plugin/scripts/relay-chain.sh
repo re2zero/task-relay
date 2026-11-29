@@ -8,7 +8,7 @@
 # 用法（在被接力项目根目录）：
 #   bash relay-chain.sh [最大轮数=8]
 # 选择执行宿主：
-#   RELAY_AGENT=zcode   （默认）node <ZCODE_CLI> -p <提示词> --cwd <项目>
+#   RELAY_AGENT=zcode   （默认）node <ZCODE_CLI> -p <提示词> --mode yolo --surface terminal --cwd <项目>
 #   RELAY_AGENT=claude  claude -p <提示词>（cd 到项目目录执行）
 #   RELAY_AGENT=bitfun  openbitfun exec <提示词> --auto（cd 到项目目录执行）
 #   RELAY_AGENT=custom  必须提供 RELAY_AGENT_CMD 模板，{prompt}/{cwd} 为占位符，如：
@@ -39,7 +39,10 @@ state_done() {
 run_agent() { # $1 = 本轮完整提示词
   case "${RELAY_AGENT:-zcode}" in
     zcode)
-      node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "$1" --cwd "$PROJECT"
+      # --mode yolo --surface terminal 钉死全权免授权：desktop surface 会无视 yolo
+      # 仍弹授权（dtk-gpui 实弹踩中）；terminal 面权限由 CLI 自判。zcode 环境无人
+      # 值守首选 relay.js run（带链锁/预算熔断/看板记账），本脚本仅旧环境兼容。
+      node "${ZCODE_CLI:-/opt/ZCode/resources/glm/zcode.cjs}" -p "$1" --mode yolo --surface terminal --cwd "$PROJECT"
       ;;
     claude)
       (cd "$PROJECT" && "${CLAUDE_BIN:-claude}" -p "$1")

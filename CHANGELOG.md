@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0 — 2026-11-29（通道钉死 + 注册闭环 + 引导分级）
+
+公子实测三问驱动：接力通道抖动（定时触发/桌面接力/同会话续跑轮番出现）、计划建好面板没有、前期讨论无引导流程。三路探查定位根因后，公子拍板三决策：模型智能分级、approve 上 MCP（口头同意后代放）、代码级拉链。
+
+- **通道钉死（代码级拉链）**：`handoff` 在 auto_relay 开启、链锁空闲、非无头环境时**由 CLI 直接 spawn 无头链**（复用 watchdog 的 `spawnChain`，日志 `.relay/chain.log`；`RELAY_NO_SPAWN=1` 可关闭）——通道不再依赖会话内模型照文案执行。spawn 成功/链已在跑都清 `pending_auto_relay`；失败才回退指引文案（保持置位，Stop 会拦）。**通道记账**：`state.json` 新增 `last_wakeup`（via=handoff-chain/already-running/session-start/stop-chain-active），哪条通道响应了自动接力可审计。**Stop 断链改造**：链活着（chainBusy）不拦直接放行；文案分支重排——无头链是第一指令，session-tool/CronCreate 指引绝不出现（`sessiontool.stopGuide` 删除）。**旧文案清除**：relay.md 的 CronCreate 排程指引（0.8.0 起四版未更新，cron 抖动第一来源）删除；`relay-chain.sh` zcode 分支补 `--mode yolo --surface terminal`（原样缺省=desktop 弹授权形态）并标注「旧环境兼容，zcode 勿用」；find 定位改 `sort -V`（字典序 0.9.x>0.10.x 翻车面）。**僵尸会话清扫**：SessionStart 把超 24h 仍 active 无交接的旧会话置 skipped（修 state.json 僵尸条目成因）。
+- **注册闭环（看板漏注册根修）**：自报注册从 MCP tools/call 前置钩子**下沉到 relay.js 命令出口**（`selfReport`）——所有 CLI 子命令（Bash 直调 + MCP spawn）跑完且 plan.json 在场即 upsert，根除「先注册后建账」的时序拒收（全新项目首次 relay_task_add 必漏）与 /relay Bash 路径零注册；MCP 前置注册删除。**同名遮蔽修复**：`discoverProjects`/`discoverAllProjects` 去重键 name→绝对路径，同名不同目录项目互不顶掉，注册条目不再被同名扫描项遮蔽。
+- **引导分级（门禁反旁路）**：0.9.0 内建的 clarify→design→plan→execute 双门状态机此前被三重旁路（直接建账写死 execute+双 approved、三通路不路由 new、执行器不读门），本次反制：**执行侧强制**——`plan.gateBlocked` 校验接入 `tryClaim`/`next-task`/`run`（新退出码 EXIT_GATE=6）/`watchdog checkOnce`（action=gated，不烧重启计数）：账本停在 clarify/design/plan 一律拒绝领取/执行/无人值守，快速路径（task add/migrate 直建）保持 execute 放行。**MCP 面补齐门禁工具**：`relay_new`（变更包+澄清五问，对齐 openspec proposal→review→execute）、`relay_approve`（门 1/门 2 放行，description 明示「仅用户明确同意后可调」；RELAY_HEADLESS/NO_AUTO 无人值守拒绝保留）。**分级文案**：SKILL.md 新增「节拍 0 · 需求分级」（小修直建 vs 成体系必走 new 双门）；relay.md 语义兜底补「规划/建计划/新需求→new」、优先工具清单补漏（relay_task_add/relay_digest）；SKILL/relay.md 的 handoff/auto/approve 段全部改为「脚本已拉链」语义。
+- **测试**：126 例全绿（117→126，新增 gate.test.ts：gateBlocked 决策表/tryClaim 拦截/EXIT_GATE 且释放链锁/watchdog gated 不计数/僵尸清扫+last_wakeup/同名遮蔽去重）；黄金样本 lc-state.json 补 last_wakeup（回放逃生口 RELAY_NO_SPAWN=1，绝不真 spawn）；brief.test 锁定「无头链是第一指令」新铁律。
+- **适配器**：zcode/claude-code 双侧 relay.md、SKILL.md、relay-chain.sh 同步 0.12.0 语义（claude 侧保留无 MCP 裁剪形态）。
+
 ## 0.11.0 — 2026-11-28（看板服务发现：自报注册 + 常驻化）
 
 - **项目自报注册（公子拍板：不加工具，被调即注册）**：`relay_*` 九个 MCP 工具任一被调，当前项目自动 upsert 进机器级注册表 `~/.local/share/relay-board/registered.json`（`RELAY_BOARD_REGISTRY_DIR`/`XDG_DATA_HOME` 可覆盖；无 `.relay/plan.json` 的项目拒收；upsert 按 path 去重）。注册表与活进程注册表（hub.json）分离、持久。

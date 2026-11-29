@@ -31,5 +31,10 @@
     "hash": "30478acd2bd3",
     "rounds": 1,
     "at": "2026-11-28T22:29:04+08:00"
+  },
+  "last_wakeup": {
+    "at": "2026-11-28T22:29:04+08:00",
+    "via": "session-start",
+    "session_id": "sC"
   }
 }

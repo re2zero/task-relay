@@ -408,6 +408,27 @@ export function claimTask(task: Task, holder: string): void {
   task.updated = st.nowIso();
 }
 
+export function gateBlocked(doc: Doc): string | null {
+  // 执行侧门禁校验：账本停在 clarify/design/plan（门2 未过）→ 拦截 claim/run/watchdog。
+  // 快速路径（task add/migrate 直建）由 newPlanDoc/migrateDoc 写死 stage=execute 放行；
+  // /relay new 的 gated 账本（clarify + 双 pending）在这里被真正拦住——「未过门不实施」
+  // 从模板嘱咐变成代码约束。
+  const stage = String(doc.stage || "execute");
+  if (stage === "execute" || stage === "wrap" || stage === "done") return null;
+  const specRel = String(doc.spec || "").replace(/\/+$/, "");
+  const proposal = specRel ? `${specRel}/proposal.md` : "proposal.md";
+  if (stage === "clarify") {
+    return (
+      `计划未过门禁（阶段 ${stage}）：先答完 ${proposal} 的澄清问题并与用户对齐，` +
+      "再由负责人 /relay approve proposal 过门1；门2 未过前禁止领取/执行/无人值守。"
+    );
+  }
+  return (
+    `计划未过门禁（阶段 ${stage}）：写好 design.md 并用 task add 建计划，` +
+    "跑 task lint 核对后由负责人 /relay approve plan 过门2；门2 未过前禁止领取/执行/无人值守。"
+  );
+}
+
 export async function tryClaim(
   taskKey: string,
   holder: string,
@@ -418,6 +439,8 @@ export async function tryClaim(
   // 返回 [ok, info]：成功 info=任务标题；失败 info=当前持有人（force 可抢占新鲜租约）。
   return updatePlan((doc) => {
     if (doc === null) return [false, "（未找到 plan.json 任务账本）"];
+    const gate = gateBlocked(doc);
+    if (gate) return [false, `（${gate}）`];
     const t = findTask(doc, taskKey);
     if (!t) return [false, `（没有匹配的任务：${taskKey}）`];
     if (

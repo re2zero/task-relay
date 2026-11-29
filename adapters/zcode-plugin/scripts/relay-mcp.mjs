@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RELAY_JS = path.join(HERE, "relay.js");
-const SERVER_INFO = { name: "relay", version: "0.11.0" };
+const SERVER_INFO = { name: "relay", version: "0.12.0" };
 const PROTOCOL_VERSION = "2024-11-05";
 
 // --------------------------------------------------------------------------- #
@@ -52,14 +52,54 @@ const TOOLS = {
   },
   relay_next_task: {
     description:
-      "会话接力：解析依赖，给出下一个可执行任务与领取指引（含认领命令）。开始新工作前先调它。",
+      "会话接力：解析依赖，给出下一个可执行任务与领取指引（含认领命令）。开始新工作前先调它。" +
+      "输出「计划未过门禁」时禁止开工：先走 relay_new 流程并由用户放行。",
     inputSchema: { type: "object", properties: { project_root: { ...str } } },
     tool: () => ["next-task"],
     timeoutMs: 15_000,
   },
+  relay_new: {
+    description:
+      "会话接力：建立变更包（proposal/design/tasks 三件套 + CONSTITUTION），阶段 clarify、双门 pending。" +
+      "成体系需求（多任务/多里程碑/架构取舍/新功能面/目标含糊）必须先走它：把返回的澄清问题逐条与用户澄清、" +
+      "答案写进 proposal.md，请用户批准后调 relay_approve(proposal)，再写 design + relay_task_add 建计划，" +
+      "最后 relay_approve(plan) 放行实施（对齐 openspec 的 proposal→review→execute）。" +
+      "仅一句话小修（≤3 任务、路径清晰）才直接 relay_task_add 快速建账。" +
+      "项目须已 init（有 .relay/state.json）；已有进行中账本需先归档或用 force 重建。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goal: { ...str, description: "目标（一句话，尽量带验收口径）" },
+        name: { ...str, description: "变更包名（字母/数字/._-；中文目标建议指定英文短名）" },
+        force: { type: "boolean", description: "已有进行中账本时强制重建（先向用户确认弃用风险）" },
+        project_root: { ...str },
+      },
+      required: ["goal"],
+    },
+    tool: (a) => ["new", a.goal, ...(a.name ? ["--name", a.name] : []), ...(a.force ? ["--force"] : [])],
+    timeoutMs: 15_000,
+  },
+  relay_approve: {
+    description:
+      "会话接力：人工放行门禁。gate=proposal（门1：澄清完成→design）或 gate=plan（门2：计划+lint 过→execute 开始实施，" +
+      "之后才能无人值守 run）。**仅当用户明确表示同意/批准后才能调用**——用户未确认就调用是违规；" +
+      "无人值守会话内脚本会直接拒绝（门禁放行必须人工在场）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        gate: { type: "string", enum: ["proposal", "plan"], description: "放行哪道门" },
+        project_root: { ...str },
+      },
+      required: ["gate"],
+    },
+    tool: (a) => ["approve", a.gate],
+    timeoutMs: 15_000,
+  },
   relay_task_add: {
     description:
-      "会话接力：向任务账本添加任务。优先给可执行验收（测试/编译/lint）；会改同一批文件的任务用 depends 串成依赖链。",
+      "会话接力：向任务账本添加任务（快速路径：仅一句话小修用，小修=≤3 任务、路径清晰）。" +
+      "成体系需求先走 relay_new（澄清+双门）再建任务。优先给可执行验收（测试/编译/lint）；" +
+      "会改同一批文件的任务用 depends 串成依赖链。",
     inputSchema: {
       type: "object",
       properties: {
@@ -140,7 +180,8 @@ const TOOLS = {
   },
   relay_handoff: {
     description:
-      "会话接力：登记本会话交接文档（缺省取 journal/ 最新一篇 HANDOFF）。登记前必须先写好 HANDOFF-NNN.md 并用 git status/diff 验证过内容。输出含【自动接力】时按其指引续链。",
+      "会话接力：登记本会话交接文档（缺省取 journal/ 最新一篇 HANDOFF）。登记前必须先写好 HANDOFF-NNN.md 并用 git status/diff 验证过内容。" +
+      "输出「接力链已拉起」即确认：告知用户本会话可关闭，不要重复拉链；输出【自动接力】指引（代码拉链失败回退）时才按指引手动拉链。",
     inputSchema: {
       type: "object",
       properties: { path: { ...str, description: "交接文档路径（缺省最新一篇）" }, project_root: { ...str } },
@@ -218,11 +259,9 @@ async function callTool(name, args) {
       text: `${cwd} 下没有 .relay/——先让模型在项目根运行 relay.js init（或 /relay init）建立接力，再用本工具。`,
     };
   }
-  // 项目自报：工具被调即注册到看板（尽力而为，不影响工具结果）
-  try {
-    const board = await import("./relay_core/board.js");
-    board.regUpsertProject(cwd, "auto");
-  } catch { /* 注册失败看板少一项而已 */ }
+  // 项目自报注册已下沉到 relay.js 命令出口（0.12.0）：所有工具 spawn 的 CLI 跑完
+  // 都会自报（此处前置注册因「先注册后建账」的时序缺陷已删——首调必被
+  // isRelayProject 静默拒收）。
   return runRelay(payload, cwd, tool.timeoutMs);
 }
 
