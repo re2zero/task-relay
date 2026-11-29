@@ -417,5 +417,3 @@ export function doneTail(task, root) {
     }
     return [rc, bare];
 }
-// spawn 占位保留（与 python 版 import 形状一致）
-export const _spawn = spawn;

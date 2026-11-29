@@ -85,14 +85,6 @@ test("brokenChainText：headless 无头链是第一指令（0.12.0 铁律）", (
   assert.ok(!text.includes("【session-tool】"));
 });
 
-test("brokenChainText：cron-tool 宿主保留单跳辅助分支", () => {
-  const state = { project: "p", current_milestone: "M1", sessions: [] };
-  const caps = capsMod.merge({ schedule_mode: "cron-tool", session_tool: false });
-  const text = brief.brokenChainText(state, caps, "node relay.js");
-  assert.ok(text.includes("run --once"));
-  assert.ok(text.includes("CronCreate"));
-});
-
 test("brokenChainText：generic 宿主无可编程排程", () => {
   const state = { project: "p", current_milestone: "M1", sessions: [] };
   const text = brief.brokenChainText(state, GENERIC_CAPS, null);

@@ -2,7 +2,7 @@
 // relay —— 「任务规划 → 自动完成 → 会话接力」的账本、钩子与执行器（TS 入口）。
 //
 // 分层与数据契约见 help 文本；钩子经 stdin 收宿主事件 JSON，Profile 归一为规范
-// payload，内核产出规范响应（inject/block/none）后 Profile 渲染回宿主形状。
+// payload，内核产出规范响应（inject/block/deny/none）后 Profile 渲染回宿主形状。
 // python 版 sys.exit 的等价：UsageError 族 → stderr 消息 + 退出码 1。
 
 import fs from "node:fs";
@@ -17,7 +17,7 @@ import * as spec from "./relay_core/spec.js";
 import * as st from "./relay_core/state.js";
 import * as watchdog from "./relay_core/watchdog.js";
 
-// 帮助文本 = python relay.js 的 __doc__（过渡期逐字保留，切换时随 golden 一起重生成）
+// 帮助文本：入口用法与子命令一览（子命令增删时同步维护）
 const DOC = `relay —— 「任务规划 → 自动完成 → 会话接力」的账本、钩子与执行器。
 
 分层（依赖只允许向下）：
@@ -66,12 +66,11 @@ const DOC = `relay —— 「任务规划 → 自动完成 → 会话接力」�
   run [--max N] ...  无人值守执行闭环：认领→执行→验收→熔断（详见 runner）
   watchdog <check|install|uninstall|status|reset>  L2 监护人：心跳判据/重拉链/ALERT/定时器
   hook <event>       [钩子] 统一入口：session-start|user-prompt|compact|stop|pre-tool|post-tool|permission
-  hook-session-start / hook-stop   [钩子] 旧接口保留
 
 钩子经 stdin 收宿主事件 JSON，Profile 归一为规范 payload；内核产出规范响应
 （inject/block/none），Profile 渲染回宿主形状。宿主能力差异（能否拦截续跑、
 注入通道、能否开新会话贴接力提示词、有无跨会话读取工具）见
-relay_core/capabilities.py 与 docs/ADAPTERS.md。
+relay_core/capabilities.ts 与 docs/ADAPTERS.md。
 `;
 
 const HOOK_USAGE =
@@ -158,8 +157,6 @@ async function main(): Promise<void> {
   const [cmd, ...rest] = argv;
 
   if (cmd === "hook") return runHook(p, rest);
-  if (cmd === "hook-session-start") return runHook(p, ["session-start"]); // 旧接口保留
-  if (cmd === "hook-stop") return runHook(p, ["stop"]); // 旧接口保留
 
   if (Object.hasOwn(TABLE, cmd)) {
     if (!fs.existsSync(st.statePath()) && !["init", "new"].includes(cmd)) {

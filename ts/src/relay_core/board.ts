@@ -14,11 +14,12 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { pyJson, pyJsonIndented } from "./pyjson.js";
 import * as plan from "./plan.js";
+import * as spec from "./spec.js";
 import * as st from "./state.js";
 import { renderHtmlShell } from "./board_html.js";
 
 export const RUNS_LIMIT = 8;
-export const STAGES = ["clarify", "design", "plan", "execute", "wrap", "done"];
+// 阶段名与 spec.ts 共用一份真相（此前两处重复定义）
 
 function readJson(p: string, dflt: unknown): any {
   try {
@@ -114,7 +115,7 @@ export function collect(relayDir?: string | null): Record<string, any> {
     project: state.project || doc.project || "-",
     status: state.status || "-",
     stage: hasPlan ? doc.stage : "-",
-    stages: STAGES,
+    stages: spec.STAGES,
     gates: doc.gates || {},
     current_milestone: current,
     has_plan: hasPlan,
@@ -213,7 +214,6 @@ export function renderJson(data: Record<string, any>): string {
 // Hub：多项目发现 + 常驻守护服务（v3）                                          #
 // --------------------------------------------------------------------------- #
 
-export const HUB_PORT = 8770;
 export const PORT_RANGE: number[] = Array.from({ length: 30 }, (_, i) => 8770 + i);
 export const REGISTRY_DIR = path.join(
   process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"),

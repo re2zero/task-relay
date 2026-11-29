@@ -18,7 +18,7 @@
 2. `render(event, response)`：规范响应 → 宿主输出文本（None = 不打印）；
 3. `capabilities`：能力表（缺省继承 claude/zcode 同形假设）。
 
-**规范响应 ×4**：`{"action":"inject","text"}` 注入上下文 / `{"action":"block","reason"}` 请求续跑 / `{"action":"deny","reason"}` 权限闸拒绝 / `{"action":"none"}` 静默。内核产出规范响应，Profile 渲染成宿主形状——缺省 generic 渲染 = claude/zcode 形（`hookSpecificOutput.additionalContext` / `decision:"block"` / `permissionDecision:"deny"`），与 0.x 逐字节一致（`tests/test_replay.py` 黄金回放锁定）。
+**规范响应 ×4**：`{"action":"inject","text"}` 注入上下文 / `{"action":"block","reason"}` 请求续跑 / `{"action":"deny","reason"}` 权限闸拒绝 / `{"action":"none"}` 静默。内核产出规范响应，Profile 渲染成宿主形状——缺省 generic 渲染 = claude/zcode 形（`hookSpecificOutput.additionalContext` / `decision:"block"` / `permissionDecision:"deny"`），（`ts/test/replay.test.ts` 黄金回放锁定；旧 python 测试已随 0.10.0 退役）。
 
 ## 能力表（内核策略的唯一宿主输入）
 
@@ -27,12 +27,12 @@
 | `inject` | `context` / `prepend` / `none` | 注入通道：hookSpecificOutput / 前置消息 / 不支持 |
 | `block` + `block_limit` | bool + int | Stop 能否拦回续跑、上限次数 |
 | `precompact` | bool | 有无独立 PreCompact 事件 |
-| `schedule_mode` | `cron-tool` / `headless` / `manual` | **能否开新会话贴接力提示词**：调度器工具（CronCreate）/ 无头 CLI 模板 / 只能手动 |
+| `schedule_mode` | `headless` / `manual` | **能否开新会话贴接力提示词**：无头 CLI 模板 / 只能手动（cron-tool 档已删——CronCreate 自续链实证封死） |
 | `headless_cmd` | str 模板 | 无头命令，占位符 `{prompt}` `{cwd}` |
 | `cross_session_read` | str / None | 跨会话上下文工具名；无则简报不引导 |
 | `session_id` | `stdin+env` | 会话 id 来源 |
 
-内核行为按能力降级（绝不 `if host == …`）：stop 拦截 `block 可用 → 拦回`；`仅可注入 → 尽力提示`；`皆无 → 静默靠自律`。自动接力指引按 `schedule_mode` 分流：cron-tool 给 CronCreate 参数；headless 给 `relay.js run --once`；manual 请用户开新会话。
+内核行为按能力降级（绝不 `if host == …`）：stop 拦截 `block 可用 → 拦回`；`仅可注入 → 尽力提示`；`皆无 → 静默靠自律`。自动接力（0.12.0）：headless 宿主由 CLI **代码级拉链**（`handoff` 直接 spawn `run --max 8`，`RELAY_NO_SPAWN=1` 关闭；指引文案仅作失败回退）；manual 请用户开新会话。state.json 的 `last_wakeup` 记录响应通道。
 
 ## 集成点
 
@@ -65,16 +65,16 @@
 - 接线：ZCode `PreToolUse`（matcher `Bash`）+ `PermissionRequest`（兜底第二闸）；Claude Code `PreToolUse`（matcher `Bash`）。二者都进 `guard.decide`，只检查 shell 工具的 `tool_input.command`。
 - 内置禁区（CONSTITUTION 安全禁区，配置文件删不掉）：`rm -rf` 绝对路径/家目录/通配、`sudo rm`、`mkfs`、`dd if=`、`git push --force`、`git reset --hard`、`git clean -f`、直写块设备、`shutdown/reboot/poweroff/halt`。
 - 项目配置 `.relay/config.json`：`{"guard": {"extra_rules": [{"id","pattern","reason"}], "exempt": ["正则"], "tools": ["额外 shell 工具名"]}}`；缺失/损坏按空配置处理，内置禁区照常生效。
-- 输出按宿主严格 schema：`PreToolUse` 用 `hookSpecificOutput.permissionDecision=deny` + `permissionDecisionReason`；`PermissionRequest` 用 `hookSpecificOutput.decision={"behavior":"deny","message":...}`；放行时零输出。判定纯 stdlib 正则，单次 <50ms（`tests/test_guard.py` 锁定）。
+- 输出按宿主严格 schema：`PreToolUse` 用 `hookSpecificOutput.permissionDecision=deny` + `permissionDecisionReason`；`PermissionRequest` 用 `hookSpecificOutput.decision={"behavior":"deny","message":...}`；放行时零输出。判定纯 stdlib 正则，单次 <50ms（`ts/test/guard.test.ts` 锁定）。
 - 边界：变量拼接 / 脚本文件内部 / 嵌套 `bash -c` 的删除不在覆盖范围；本闸拦「命令文本里直接出现的不可逆操作」，不做沙箱。
 
-### MCP 控制面（ZCode 专属，0.9.0）
+### MCP 控制面（ZCode 专属，0.9.0 建、0.12.0 扩至 11 工具）
 
-- `adapters/zcode-plugin/scripts/relay-mcp.mjs`（适配器私有，不参与同步）：零依赖 Node 单文件，MCP stdio 暴露 9 工具（status / next_task / task_add / claim / verify / set / note / handoff / digest），全部 shell 出 relay.js，自身零业务逻辑。
+- `adapters/zcode-plugin/scripts/relay-mcp.mjs`（适配器私有，不参与同步）：零依赖 Node 单文件，MCP stdio 暴露 11 工具（status / next_task / **new** / **approve** / task_add / claim / verify / set / note / handoff / digest），全部 shell 出 relay.js，自身零业务逻辑；new/approve 是门禁入口（approve 须用户明确同意后模型才可代调）。0.12.0 起项目自报注册下沉到 relay.js 命令出口（`selfReport`），MCP 侧不再前置注册。
 - plugin.json `mcpServers` 写 `command:"node"` + `cwd:${CLAUDE_PROJECT_DIR}`；ZCode 安装时把 `node` 改写为自家内置 runtime（实证：android-emulator 同款，进程 exe = `/opt/ZCode/zcode … __zcode-plugin-host`）——无 nvm PATH 问题，这是 ZCode 专属能力，其他宿主不适配。
 - spawn relay.js 时钉死 `ZCODE_PROJECT_DIR=<cwd>`：`project_root()` 环境变量优先于 cwd，防宿主多开时继承串项目。
 - 边界：`run` / `board` / `audit` / `migrate` / `watchdog` 不进 MCP 面（重操作 / 长时操作保留 Bash 显式路径）；会话无 MCP 工具（无头 / CLI）自动退回 Bash，两路等价。
-- 测试：`tests/test_mcp.py` 真进程 JSON-RPC 往返（node 缺席跳过）。
+- 测试：TS 侧暂无 MCP 专用测试（旧 `tests/test_mcp.py` 已随 python 退役）；MCP 面靠端到端冒烟验证。
 
 ### 无人值守、L2 与宿主环境（宿主无关，但环境有宿主差异）
 
@@ -113,8 +113,8 @@ adapters/bitfun/                    # BitFun：install.sh 用 --profile-file 指
 - 钩子 stdin 有 `session_id`、`tool_name`、`tool_input`、`permission_mode`；输出严格 JSON（多键即校验失败）：`{"hookSpecificOutput":{"hookEventName":...,"additionalContext":...}}`；Stop 严格模式用 `{"decision":"block","reason":...}` 请求续跑，**上限 3 次**；PreToolUse 权限拒绝用 `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":...}}`，PermissionRequest 用 `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":...}}}`（2026-11-27 于 4.0 bundle schema 核对）。
 - 变量：插件钩子注入 `${CLAUDE_PLUGIN_ROOT}`/`${ZCODE_PLUGIN_ROOT}`、`${CLAUDE_PROJECT_DIR}`、`${CLAUDE_SESSION_ID}`。
 - 配置文件钩子默认关闭（`hooks.enabled:true` 才生效）；插件钩子存在时 runner 自动启用——"钩子不触发"最常见的假因。
-- 无头：`node /opt/ZCode/resources/glm/zcode.cjs -p <prompt> --cwd <dir>`（`-p` 默认 yolo 权限）；会话落 `~/.zcode/cli/db/db.sqlite`。**无头会话实测触发插件钩子**（SessionStart 正常登记账本）；无头环境无 ToolSearch（deferred 工具不可加载），跨会话读取不可用，接力只走交接文件。
-- **开新会话贴提示词**：主通道 `headless`（无头链，`run` 驱动）。**cron-tool 已降级为单跳辅助**——2026-10-27 于 0.17.0 实证：①自动化触发的 prompt 若属主会话仍开着会以 `delivery=queue` 塞回属主会话，不开新会话（`db.sqlite` `session_input` 实录）；②自动化开出的会话再调 CronCreate 被拒 "already belongs to a scheduled task"；③子 agent 与无头环境拿不到 Cron 工具；④CronCreate 工具契约明文禁止 prompt 再排程。cron 自续链不可行，一次排程最多开出一个新会话。
+- 无头：`node /opt/ZCode/resources/glm/zcode.cjs -p <prompt> --mode yolo --surface terminal --cwd <dir>`（yolo 全权；`--surface terminal` 钉死——desktop surface 会无视 yolo 仍弹授权，terminal 面权限归 CLI 自判；代价：terminal 会话不上界面列表，透明度由看板/runs.jsonl 承担）；会话落 `~/.zcode/cli/db/db.sqlite`。**无头会话实测触发插件钩子**（SessionStart 正常登记账本）；无头环境无 ToolSearch（deferred 工具不可加载），跨会话读取不可用，接力只走交接文件。
+- **开新会话贴提示词**：主通道 `headless`（无头链，`run` 驱动）。**cron-tool 已降级为单跳辅助**——2026-10-27 于 0.17.0 实证：①自动化触发的 prompt 若属主会话仍开着会以 `delivery=queue` 塞回属主会话，不开新会话（`db.sqlite` `session_input` 实录）；②自动化开出的会话再调 CronCreate 被拒 "already belongs to a scheduled task"；③子 agent 与无头环境拿不到 Cron 工具；④CronCreate 工具契约明文禁止 prompt 再排程。cron 自续链不可行，一次排程最多开出一个新会话。0.12.0 定论：cron-tool 能力档与全部 CronCreate 指引文案已删，无人值守续链只走代码级拉链的无头链；Stop 断链文案只给无头链指令（session-tool 的 stopGuide 已删，CreateSession 界面会话仅看管辅助）。
 - **L2 定时器注意**（2026-11-28 实机演练）：ZCode 预设依赖 `node`，本机 node 在 nvm 目录（`~/.config/nvm/.../bin/node`），而 systemd user 的 PATH 不含它。`watchdog install` 现已自动把 `shutil.which("node")` 所在目录写入 unit 的 `Environment=PATH=`；装完用 `systemctl --user list-timers`、`systemctl --user status <unit>.service`、`journalctl --user -u <unit>.service` 验证实际执行，不要只看 install 输出。timer 的 `OnBootSec=2min` 在开机已久时启用会立即触发一次，演练时先把账本置为不拉链（如 `budget.max_restarts=0`）或用空账本。
 - **审计模型**：审计轮不传模型参数，跟随 ZCode CLI 默认模型（当前无头默认 deepseek-v4.1-flash）；换 CLI 默认即换审计模型。
 - **权限入口**：无项目级权限配置文件；用 CLI `--mode`（`--prompt` 缺省 yolo）或会话内 `/mode`，钩子闸只是确定性兜底。
@@ -153,4 +153,4 @@ adapters/bitfun/                    # BitFun：install.sh 用 --profile-file 指
 3. 能实现几个集成点算几个（hooks.json / 命令 / 技能），其余靠能力降级；
 4. `bash tools/sync-core.sh` 同入脚本副本（profile 文件不受影响）；
 5. 在本文件追加宿主笔记（事件名、输出 schema、变量、续跑上限、无头调用、已验证程度），更新根 README 的宿主支持矩阵与 CHANGELOG；
-6. 为新 profile 补一条 `tests/test_profiles.py` 用例。
+6. 为新 profile 补一条 `ts/test/profiles.test.ts` 用例。

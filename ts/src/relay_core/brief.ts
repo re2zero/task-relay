@@ -10,8 +10,6 @@ import * as st from "./state.js";
 import { scheduleMode, Caps } from "./capabilities.js";
 import { FALLBACK_HINT } from "./profiles.js";
 
-type EnvLike = Record<string, string | undefined>;
-
 function readToolName(caps?: Caps | null): string | null {
   // 跨会话读取工具名；无头会话没有 ToolSearch（工具面收窄），只走交接文件
   if (process.env.RELAY_HEADLESS === "1") return null;
@@ -102,7 +100,6 @@ export function autoRelayNotice(state: st.State, caps?: Caps | null, hint?: stri
   // 实证基线（2026-10-27，ZCode 0.17.0）：cron 自续链被平台封死（自动化所开
   // 会话无权再排程、子 agent/无头环境拿不到调度器工具），headless 链是主通道。
   const last = st.lastDoneSession(state);
-  const delay = state.auto_relay_delay ?? 2;
   const script = hint || FALLBACK_HINT;
   const prompt = autoRelayPrompt(state, last ? last.session_id || null : null, caps);
   const mode = scheduleMode(caps);
@@ -113,14 +110,6 @@ export function autoRelayNotice(state: st.State, caps?: Caps | null, hint?: stri
       `  ${CHAIN_CMD.replace("{script}", script)}\n` +
       "链会逐轮开无头会话认领任务推进直到完成或熔断。拉起成功后告知用户：接力链已启动（日志 .relay/chain.log），本会话可以关闭；" +
       "无法运行后台进程时，退回请用户开新会话说「接力」。";
-  } else if (mode === "cron-tool") {
-    text =
-      "\n【自动接力】auto_relay 已开启且计划未完成。宿主调度器只能辅助一跳（自动化开出的会话无权再排程），" +
-      "优先用无头链续作：\n" +
-      `  ${CHAIN_CMD.replace("{script}", script)}\n` +
-      `无头链不可用时才调 CronCreate 排单次唤醒：delayMinutes: ${delay}，recurring: false（相对延时不带 maxRuns），\n` +
-      `  title: 会话接力·自动续作\n  prompt: ${prompt}\n` +
-      "并告知用户：新会话无法再自排程，届时需人工说「接力」或运行 run 续链。";
   } else {
     text =
       "\n【自动接力】auto_relay 已开启且计划未完成，但本宿主暂无可编程的开新会话通道——" +
@@ -153,14 +142,5 @@ export function brokenChainText(state: st.State, caps?: Caps | null, hint?: stri
       "不要调 CreateSession 开桌面会话（必向用户弹授权）；无法运行后台命令时告知用户开新会话说「接力」。"
     );
   }
-  if (mode === "cron-tool") {
-    return (
-      "【会话接力】交接已登记，但接力续作尚未启动。优先运行 `" +
-      `${script} run --once\` 开无头会话续作；或按 handoff 输出的【自动接力】指引排一次 CronCreate` +
-      "（注意：自动化开出的会话无权再排程，只能辅助一跳）。无法排程时告知用户开新会话说「接力」。"
-    );
-  }
   return "【会话接力】交接已登记，但本宿主无可编程排程——请告知用户开新会话说「接力」续作。";
 }
-
-export const _EnvLike = undefined as unknown as EnvLike;

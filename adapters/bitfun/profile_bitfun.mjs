@@ -1,5 +1,4 @@
 // BitFun（OpenBitFun）宿主画像（适配器私有，配合 --profile-file / RELAY_PROFILE_PATH）。
-// python 版 profile_bitfun.py 与本文件并存，切换后退役。
 //
 // 实查事实（docs/ADAPTERS.md「BitFun」）：
 // - hook 契约 = Codex：只支持 type:"command"；不注入插件根变量——RELAY_CLI 指路；

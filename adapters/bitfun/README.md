@@ -20,7 +20,7 @@ bash adapters/bitfun/install.sh --uninstall  # 卸载
 | 开场注入 | SessionStart 钩子（含压缩后，`source` 字段识别）→ `hookSpecificOutput.additionalContext` | ⚠️ 未实测 |
 | 收尾拦回 | Stop 钩子 → `{"decision":"block","reason":…}`（BitFun 支持该 schema） | ⚠️ 未实测 |
 | 接力操作 | 对 agent 说「接力 / 交接 / 初始化接力计划」；或把 [`../universal/SNIPPET-AGENTS.md`](../universal/SNIPPET-AGENTS.md) 并入项目 AGENTS.md | ✅ 可用 |
-| 无人值守链 | `RELAY_AGENT=bitfun bash core/relay-chain.sh 8`（`openbitfun exec --auto`） | ⚠️ 未实测 |
+| 无人值守链 | `node ts/dist/src/relay.js run --max 8`（`RELAY_AGENT=bitfun`，`openbitfun exec --auto`） | ⚠️ 未实测 |
 
 ## 已知边界
 

@@ -7,7 +7,7 @@ import * as st from "../src/relay_core/state.js";
 import { setupProject, writeRelayFile, readRelayFile, cleanupEnv } from "./helpers.js";
 
 const CAPS = capsMod.merge();
-const HINT = "python3 relay.py";
+const HINT = "node relay.js";
 
 function payload(over: Record<string, unknown> = {}) {
   return {

@@ -1,6 +1,0 @@
-接力已初始化：/tmp/relay-golden-zspNHF/.relay
-  PLAN.md    —— 把模板里的目标、里程碑、验收标准填成真话，再开始干活
-  state.json —— 会话账本（strict_stop:true 表示会话结束未交接时会被 Stop 钩子拦下提醒）
-
-接下来按 session-relay 技能的协议工作；会话收尾务必执行「交接三步」。
-关闭强提醒：把 state.json 的 strict_stop 改为 false，或 relay.js（见 session-relay 插件 scripts/） skip。

@@ -13,7 +13,7 @@ beforeEach(() => {
   process.env.ZCODE_PROJECT_DIR = tmp;
   process.env.CLAUDE_PROJECT_DIR = tmp;
   process.env.RELAY_TEST_TMP = tmp;
-  // 镜像 relay.py init：账本存在是 updateState 的前置
+  // 镜像 relay.js init：账本存在是 updateState 的前置
   fs.mkdirSync(path.join(tmp, ".relay"), { recursive: true });
   fs.writeFileSync(
     path.join(tmp, ".relay", "state.json"),

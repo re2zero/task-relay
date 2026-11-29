@@ -19,7 +19,7 @@
 //   重启不清零）；``used_rounds >= budget.max_rounds`` → EXIT_BUDGET，优先于
 //   stall 熔断判定。
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import * as audit from "./audit.js";
@@ -99,7 +99,7 @@ export function parseRun(argv: string[]): RunOpts {
     } else if (a === "--project" && i + 1 < argv.length) {
       opts.project = argv[i + 1]; i += 2;
     } else if (/^\d+$/.test(a)) {
-      opts.max = Number.parseInt(a, 10); i += 1; // 兼容 relay-chain.sh 的位置参数
+      opts.max = Number.parseInt(a, 10); i += 1; // 兼容 `run 8` 位置参数写法
     } else {
       throw new RunUsageError(RUN_USAGE);
     }
@@ -715,6 +715,3 @@ export async function cmdRun(argv: string[], ctx?: Record<string, any> | null): 
     st.releaseFileLock("chain.lock");
   }
 }
-
-// spawnSync 保留给 audit 的 cleanup 用（同形状）
-export const _spawnSync = spawnSync;

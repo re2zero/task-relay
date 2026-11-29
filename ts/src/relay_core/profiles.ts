@@ -136,12 +136,6 @@ export function renderClaude(event: CanonicalEvent, response: Response | null): 
 // Profile 加载：--profile-file > --profile > RELAY_PROFILE 环境变量 > generic    #
 // --------------------------------------------------------------------------- #
 
-const REGISTRY = new Map<string, new (overrides?: capabilities.Caps | null) => Profile>();
-
-export function registerProfile(name: string, ctor: new (o?: capabilities.Caps | null) => Profile): void {
-  REGISTRY.set(name, ctor);
-}
-
 export async function loadProfile(
   name?: string | null,
   profileFile?: string | null,

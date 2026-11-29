@@ -54,6 +54,9 @@ function baseEnv(tmp) {
   env.ZCODE_PROJECT_DIR = tmp;
   // 看板注册表指向不存在的路径：金样输出与机器上真实 Hub 解耦（确定性）
   env.RELAY_BOARD_REGISTRY = path.join(os.tmpdir(), "relay-golden-registry.json");
+  // 0.12.0 handoff 代码级拉链的生成逃生口：重生成金样绝不真 spawn runner 链
+  //（与 ts/test/replay.test.ts 的 baseEnv 保持一致）
+  env.RELAY_NO_SPAWN = "1";
   return env;
 }
 
@@ -134,13 +137,6 @@ const GUARD = [
   })),
 ];
 
-const LEGACY_HOOK = [ // 旧钩子入口兼容
-  { name: "init", args: ["init", "旧接口场景"] },
-  { name: "hook-ss-legacy", args: ["hook-session-start"],
-    stdin: '{"session_id":"sL","reason":"startup"}' },
-  { name: "hook-stop-legacy", args: ["hook-stop"], stdin: '{"session_id":"sL"}' },
-];
-
 function capture(tmp, steps, prefix, results) {
   steps.forEach((s, i) => {
     results[`${prefix}${String(i).padStart(2, "0")}-${s.name}.out`] = runStep(tmp, s);
@@ -160,10 +156,6 @@ fs.rmSync(tmp, { recursive: true, force: true });
 
 tmp = fs.mkdtempSync(path.join(os.tmpdir(), "relay-golden-"));
 capture(tmp, GUARD, "gd-", results);
-fs.rmSync(tmp, { recursive: true, force: true });
-
-tmp = fs.mkdtempSync(path.join(os.tmpdir(), "relay-golden-"));
-capture(tmp, LEGACY_HOOK, "lg-", results);
 fs.rmSync(tmp, { recursive: true, force: true });
 
 fs.mkdirSync(OUT, { recursive: true });

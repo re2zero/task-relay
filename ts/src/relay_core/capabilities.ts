@@ -8,13 +8,14 @@ export type Caps = Record<string, unknown>;
 
 // 缺省能力 = 保守缺省（0.x 时代被硬编码进内核的那套钩子假设）。
 // 「开新会话贴接力提示词」是一等能力（schedule_mode）：
-//   headless     —— 无头 CLI 可带提示词开新会话（headless_cmd 模板）；接力主通道
+//   headless     —— 无头 CLI 可带提示词开新会话（headless_cmd 模板）；接力主通道，
+//                   0.12.0 起由 CLI 代码级拉链（handoff 直接 spawn run）
 //   session-tool —— 宿主有会话工具（ListProjects/CreateSession/WaitSessions），
-//                   仅交互会话可用（无头/runner 子会话拿不到）；供交互驾驶舱
-//   cron-tool    —— 宿主有调度器类工具（如 ZCode CronCreate），仅可单跳辅助：
-//                   实证（2026-10-27，ZCode 0.17.0）自动化开出的会话无权再排程，
-//                   子 agent/无头环境拿不到调度器工具——cron 自续链不可行；
+//                   仅交互会话可用（无头/runner 子会话拿不到）；仅看管辅助——
+//                   CreateSession 必向用户弹授权，无人值守不走
 //   manual       —— 没有可编程通道，只能请用户手动开新会话。
+// （cron-tool 档已删：ZCode CronCreate 自续链实证封死——自动化开出的会话无权
+//   再排程、prompt 会 delivery=queue 塞回属主会话，见 docs/ADAPTERS.md 实证节。）
 export const DEFAULTS: Caps = {
   inject: "context",      // context=hookSpecificOutput 注入 / prepend=前置消息 / none
   block: true,            // Stop 可 decision:block 拦回续跑

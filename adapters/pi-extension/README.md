@@ -33,4 +33,4 @@ PATH 中找到，因此事件名与返回值形状取自现有扩展 `~/.pi/agen
 
 - 无 `Stop` 阻断：只能提示，不能拦回会话；
 - 无 `PreCompact`：压缩后靠下一次 `session_start` 或 `input` 重锚；
-- 无自动排程：接力仍是手动开新会话（或 `core/relay-chain.sh`）。
+- 无自动排程：接力仍是手动开新会话（无人值守可用 `relay.js run`，需宿主无头调用已确认后配 RELAY_AGENT_CMD）。

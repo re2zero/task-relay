@@ -19,7 +19,7 @@ Out of scope：多计划并行（P3）、Windows 适配、无头编排器开可�
 
 ## 阶段拆解（当前里程碑内，可选）
 
-<!-- 由 relay.py task/phase 命令生成，真相源 .relay/plan.json；发现记 findings：relay.py note "…" -->
+<!-- 由 relay.js task/phase 命令生成，真相源 .relay/plan.json；发现记 findings：relay.js note "…" -->
 
 - [x] T1 T1 账本 v2：schema 增量+task add 新字段+规划期 lint
 - [x] T2 T2 spec 变更包+constitution+门禁状态机+/relay new|approve

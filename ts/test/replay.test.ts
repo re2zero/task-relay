@@ -1,6 +1,5 @@
-// 黄金回放（tests/golden/ 43 份）：TS 入口必须复现 0.x 的逐字节行为。
-// 样本由 tools/make-golden.py 用 0.x 的 relay.py 生成；时间戳归一化，
-// state.json 剥易变字段做语义对比。对齐 tests/test_replay.py。
+// 黄金回放（tests/golden/ 40 份）：TS 入口的逐字节行为锁定。
+// 样本由 tools/make-golden.mjs 生成；时间戳归一化，state.json 剥易变字段做语义对比。
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -135,13 +134,6 @@ const GUARD: Step[] = [
   })),
 ];
 
-const LEGACY_HOOK: Step[] = [
-  { name: "init", args: ["init", "旧接口场景"] },
-  { name: "hook-ss-legacy", args: ["hook-session-start"],
-    stdin: '{"session_id":"sL","reason":"startup"}' },
-  { name: "hook-stop-legacy", args: ["hook-stop"], stdin: '{"session_id":"sL"}' },
-];
-
 // --------------------------------------------------------------------------- #
 // 回放驱动                                                                     #
 // --------------------------------------------------------------------------- #
@@ -236,8 +228,4 @@ test("黄金回放：非严格 ns-*", () => {
 
 test("黄金回放：写守卫 gd-*", () => {
   checkScenario(GUARD, "gd-");
-});
-
-test("黄金回放：旧钩子入口 lg-*", () => {
-  checkScenario(LEGACY_HOOK, "lg-");
 });

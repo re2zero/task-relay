@@ -1,6 +1,5 @@
-// board_html —— 看板单文件应用模板（由 core/relay_core/board.py 的 HTML 大模板
-// 机械化转义生成：反引号与 ${ 已转义）。payload 经 __PAYLOAD__ 占位注入。
-// 注意：本文件是生成物，手工修改会被下次生成覆盖；行为改动请改 board.py 后重新生成。
+// board_html —— 看板单文件应用模板（python 时代的生成物已转正为手工维护的
+// 源文件；反引号与 ${ 在模板字符串内已转义）。payload 经 __PAYLOAD__ 占位注入。
 const SHELL = `<!doctype html>
 <html lang="zh-CN">
 <head>

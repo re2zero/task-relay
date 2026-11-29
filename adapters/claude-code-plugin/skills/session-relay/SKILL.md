@@ -87,7 +87,7 @@ node <relay.js> task done|blocked|todo T1
 node <relay.js> run --max 8        # 认领→开无头会话执行→轮后验收→下一轮
 ```
 
-退出条件：任务账本全部 done / PLAN.md 顶部 `<!-- RELAY:EXIT -->` / state.json done / 最大轮数 / 连续 3 轮任务账本无变化（熔断）/ 账本未过门 2（阶段 clarify/design/plan，rc=6）。逐轮日志 `.relay/runs.jsonl`，链日志 `.relay/chain.log`。`relay-chain.sh` 是旧环境兼容脚本（纯 shell 循环，绕开链锁与预算熔断；无人值守一律 `relay.js run`）。
+退出条件：任务账本全部 done / PLAN.md 顶部 `<!-- RELAY:EXIT -->` / state.json done / 最大轮数 / 连续 3 轮任务账本无变化（熔断）/ 账本未过门 2（阶段 clarify/design/plan，rc=6）。逐轮日志 `.relay/runs.jsonl`，链日志 `.relay/chain.log`。（旧壳脚本 `relay-chain.sh` 已于 0.12.0 退役——纯 shell 循环绕开链锁/预算熔断/门禁，无人值守一律 `relay.js run`。）
 
 ## HANDOFF 模板
 

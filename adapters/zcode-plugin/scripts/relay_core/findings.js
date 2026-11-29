@@ -1,6 +1,5 @@
 // findings —— 证据层 findings.md（append-only 磁盘工作记忆）。
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import * as st from "./state.js";
 export const FINDINGS_HEADER = `# 发现与证据（append-only）
@@ -46,5 +45,3 @@ export function findingBody(line) {
     // 把 `- 时间 [M1·#3] 内容` 收敛成内容本身
     return line.includes("] ") ? line.split("] ").slice(1).join("] ") : line;
 }
-// os 未直接使用，保留给后续平台探测（与 python 版依赖形状一致）
-export const _os = os;

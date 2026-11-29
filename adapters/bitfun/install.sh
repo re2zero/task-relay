@@ -87,5 +87,5 @@ echo
 echo "下一步："
 echo "  1) 在被接力项目里初始化计划：对 BitFun agent 说「初始化接力计划」，"
 echo "     或把 adapters/universal/SNIPPET-AGENTS.md 并入项目 AGENTS.md（推荐，协议更稳）。"
-echo "  2) 无人值守链：RELAY_AGENT=bitfun bash $REPO/adapters/universal/scripts/relay-chain.sh 8"
+echo "  2) 无人值守链：node $REPO/ts/dist/src/relay.js run --max 8（在被接力项目根；自动认领→执行→验收→熔断）"
 echo "  3) 验证钩子：新开会话应看到「【会话接力】」注入；openbitfun doctor 可查钩子加载。"

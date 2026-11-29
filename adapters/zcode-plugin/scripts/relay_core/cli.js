@@ -816,13 +816,7 @@ export function cmdAuto(argv, ctx) {
         const caps = capsOf(ctx);
         const sm = caps ? scheduleMode(caps) : "manual";
         let how;
-        if (sm === "cron-tool") {
-            how =
-                "开启时每次交接登记后，模型可用宿主调度器排一次性任务开新会话续作——" +
-                    "注意宿主限制：自动化开出的会话无权再排程，只能辅助一跳；" +
-                    "无人值守续链请用 run（无头会话逐轮推进）。";
-        }
-        else if (sm === "headless") {
+        if (sm === "headless") {
             how =
                 "开启时每次交接登记后，脚本直接拉起无人值守接力链（代码级拉链，0.12.0）：" +
                     "无头会话逐轮认领任务推进，直到计划完成或熔断；拉链失败才回退指引文案。";
@@ -855,7 +849,7 @@ export function cmdComplete(_argv, ctx) {
             tail = `\n看板 Hub 仍在运行——看完了记得收：node ${hintOf(ctx)} board stop`;
         }
         console.log(`计划已置为 done。
-若使用无人值守链式会话（relay-chain.sh），请同时在 .relay/PLAN.md 顶部写入：<!-- RELAY:EXIT -->${tail}`);
+若还有无人值守链在跑，请同时在 .relay/PLAN.md 顶部写入：<!-- RELAY:EXIT -->（链据此停止）${tail}`);
     })();
 }
 export function cmdNext(_argv, ctx) {

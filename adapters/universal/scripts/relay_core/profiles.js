@@ -121,10 +121,6 @@ export function renderClaude(event, response) {
 // --------------------------------------------------------------------------- #
 // Profile 加载：--profile-file > --profile > RELAY_PROFILE 环境变量 > generic    #
 // --------------------------------------------------------------------------- #
-const REGISTRY = new Map();
-export function registerProfile(name, ctor) {
-    REGISTRY.set(name, ctor);
-}
 export async function loadProfile(name, profileFile) {
     const env = process.env;
     const chosen = name || env.RELAY_PROFILE || null;

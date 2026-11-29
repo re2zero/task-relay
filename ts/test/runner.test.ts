@@ -24,7 +24,7 @@ function seedPlan(tasks: Record<string, unknown>[] = []): plan.Doc {
 
 test("parseRun：缺省/选项/位置参数/非法", () => {
   assert.deepEqual(runner.parseRun([]), { max: 8, agent: null, once: false, lease: 60, fuse: 3, project: null, lanes: 1 });
-  assert.equal(runner.parseRun(["5"]).max, 5); // 位置参数（relay-chain.sh 兼容）
+  assert.equal(runner.parseRun(["5"]).max, 5); // 位置参数（`run 8` 简写）
   assert.equal(runner.parseRun(["--lanes", "3"]).lanes, 3);
   assert.equal(runner.parseRun(["--once"]).once, true);
   assert.throws(() => runner.parseRun(["--nope"]), runner.RunUsageError);

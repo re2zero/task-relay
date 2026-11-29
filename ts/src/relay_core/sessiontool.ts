@@ -10,10 +10,7 @@
 // - 无头/runner 托管的会话（RELAY_HEADLESS/RELAY_NO_AUTO）没有这些工具，文案
 //   直接降级为无头链或人工开新会话，绝不诱导模型空调用。
 
-import os from "node:os";
 import * as capabilities from "./capabilities.js";
-
-export const TRIPLE_FIELDS = ["kind", "projectId", "sourceServerId"] as const;
 
 export function available(caps?: capabilities.Caps | null): boolean {
   // 运行期可用性：画像支持 + 不是无头/runner 子会话
@@ -51,6 +48,3 @@ export function handoffGuide(caps?: capabilities.Caps | null): string {
 
 // stopGuide 已删（0.12.0）：Stop 断链文案统一走无头链指令（brief.brokenChainText），
 // session-tool 只保留 handoffGuide 作看管模式附录。
-
-// os 保留占位（与 python 版 import 形状一致）
-export const _os = os;

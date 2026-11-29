@@ -13,7 +13,7 @@
 
 | 宿主 | 适配器 | 开场注入 | 提示锚点 | 收尾拦截 | 接力命令 | 开新会话贴提示词 | 无头闭环 | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| ZCode | `adapters/zcode-plugin` | ✅ SessionStart（含 compact） | ✅ UserPromptSubmit（节流） | ✅ Stop | ✅ /relay | ✅ CronCreate + `zcode.cjs -p` | ✅ `relay.js run` | ✅ 已验证 |
+| ZCode | `adapters/zcode-plugin` | ✅ SessionStart（含 compact） | ✅ UserPromptSubmit（节流） | ✅ Stop | ✅ /relay | ✅ 代码级拉链 + `zcode.cjs -p`（MCP 面含 11 工具） | ✅ `relay.js run` | ✅ 已验证 |
 | BitFun | `adapters/bitfun` | ✅ SessionStart | ✅ UserPromptSubmit（节流） | ✅ Stop | —（说「接力」） | ⚠️ `exec --auto`（无调度器） | ✅ | ⚠️ 钩子已装，未实机验证 |
 | Claude Code | `adapters/claude-code-plugin` | ✅（同形钩子） | ✅ UserPromptSubmit | ✅ Stop + PreCompact | ✅ | ⚠️ `claude -p`（无调度器） | ✅ | ⚠️ 未实测 |
 | pi / omp | `adapters/pi-extension` | 🟡 session_start → context 前置 | 🟡 input → context 前置 | 🟡 turn_end 提示（无 block） | ✅ registerCommand | ❌ 未确认 → 降级手动 | ❌ 待确认 | ⚠️ 未实测 |
@@ -27,7 +27,12 @@
 1. 插件市场 → 添加 → 添加插件市场，粘贴本仓库根目录（含 `marketplace.json`）。
 2. 个人 → dev-zero-relay → 会话接力 → 安装。
 3. 项目里发 `/relay init` 开始；旧项目可 `/relay migrate` 升级出任务账本。
-4. 上下文将满时交接后**自动排程新会话接力**（默认开，链到计划完成）；`/relay auto off` 可关，`/relay next` 是手动备用通道。
+4. 上下文将满时交接后**脚本直接拉起无人值守接力链**（代码级拉链，默认开，链到计划完成；`RELAY_NO_SPAWN=1` 可关）；`/relay auto off` 可关，`/relay next` 是手动备用通道。
+
+### 需求分级与门禁（0.12.0）
+
+- **小修**（≤3 任务、路径清晰）：直接 `task add` 建账开干——直接建账视为已过双门。
+- **成体系需求**（多任务/多里程碑/架构取舍）：`relay.js new "<目标>"` 建变更包（proposal/design/tasks + CONSTITUTION，阶段 clarify）→ 澄清问题逐条与用户对齐 → `approve proposal` 过门 1 → design + 建账 + `task lint` → `approve plan` 过门 2 → 才可实施。**门 2 未过，claim/next-task/run 一律被脚本拒绝（rc=6）**；approve 必须用户明确同意（无人值守会话内直接拒绝）。ZCode 插件另有 MCP 面的 `relay_new` / `relay_approve` 等 11 个工具。
 
 ### 任务化推进
 
@@ -63,19 +68,19 @@ bash adapters/bitfun/install.sh   # 用户级钩子：开场注入 + 收尾拦�
 
 ```bash
 cd <被接力项目>
-node <仓库>/ts/dist/src/relay.js run --max 8                    # ZCode 无头闭环（relay-chain.sh 为兼容薄封装）
+node <仓库>/ts/dist/src/relay.js run --max 8                    # ZCode 无头闭环
 node <仓库>/ts/dist/src/relay.js run --max 8 --lanes 2          # 两 lane 并行认领（≤8；互斥靠 CAS 租约）
 RELAY_AGENT=claude node <仓库>/ts/dist/src/relay.js run --once   # 其它宿主；bitfun 同理
 RELAY_AGENT=custom RELAY_AGENT_CMD='<宿主CLI> -p "{prompt}"' node <仓库>/ts/dist/src/relay.js run
 ```
 
-每轮提示词以 `[relay 第N轮]` 开头，按任务账本动态生成（当前任务 + 验收要求）；**提示词与 cwd 只走 env（`RELAY_PROMPT`/`RELAY_CWD`），不进命令行**，任务标题里的 `$`、反引号、引号都原样作为单个 argv 传给宿主 CLI。退出条件：账本全 done / `<!-- RELAY:EXIT -->` / `state.json` done / 最大轮数 / 连续无进展 / 预算熔断。逐轮日志 `.relay/runs.jsonl`，看板 `.relay/board.md` + `board.html` 在结算侧自动刷新。子会话注入 `RELAY_NO_AUTO=1`（排程权归 runner，防双链）与 `RELAY_HEADLESS=1`（简报按无头能力降级）。
+每轮提示词以 `[relay 第N轮]` 开头，按任务账本动态生成（当前任务 + 验收要求）；**提示词与 cwd 只走 env（`RELAY_PROMPT`/`RELAY_CWD`），不进命令行**，任务标题里的 `$`、反引号、引号都原样作为单个 argv 传给宿主 CLI。退出条件：账本全 done / `<!-- RELAY:EXIT -->` / `state.json` done / 最大轮数 / 连续无进展 / 预算熔断 / **门禁未过（阶段 clarify/design/plan）**。逐轮日志 `.relay/runs.jsonl`，看板 `.relay/board.md` + `board.html` 在结算侧自动刷新。子会话注入 `RELAY_NO_AUTO=1`（排程权归 runner，防双链）与 `RELAY_HEADLESS=1`（简报按无头能力降级）。
 
-**退出码**：`0` 计划完成 · `2` 达最大轮数 · `3` 连续无进展熔断 · `4` 已有链在跑（`chain.lock`）· `5` 预算熔断。
+**退出码**：`0` 计划完成 · `2` 达最大轮数 · `3` 连续无进展熔断 · `4` 已有链在跑（`chain.lock`）· `5` 预算熔断 · `6` 门禁未过。
 
 ### L1 执行器自愈
 
-- **轮级超时**：每轮子会话超时杀整个进程组（`runner.round_timeout_secs`，缺省 1800s）；超时/负返回码记「崩溃」，与「无进展」分开计数。
+- **轮级超时双判据（0.12.0 前为 bd045c7）**：主判据无进展超时（`runner.round_idle_timeout_secs`，缺省 900s）——进程组 CPU 零增长判僵尸（权限卡死/挂死）；总时长安全网（`runner.round_timeout_secs`，缺省 7200s）只防病态绕圈。超时/负返回码记「崩溃」，与「无进展」分开计数。
 - **崩溃与退避**：单任务累计崩溃 >2 → blocked 绕行；连续崩溃轮按 `runner.backoff_secs`（缺省 `[30,120,300]` 秒）退避，崩溃轮不推进 stall 熔断。
 - **预算熔断**：每轮 `budget.used_rounds+1`（跨链持久，watchdog 重启不清零），达到 `budget.max_rounds`（缺省 40）→ 退出码 5，优先于 stall 判定。
 - **失败重试**：shell 验收失败 → failed，runner 自动重试 ≤2 次（`attempts`）；手动验收未确认则每轮释放认领重开。
@@ -105,7 +110,8 @@ node <仓库>/ts/dist/src/relay.js watchdog reset       # 人工修复后清 ALE
 ```json
 {
   "runner": {
-    "round_timeout_secs": 1800,
+    "round_timeout_secs": 7200,
+    "round_idle_timeout_secs": 900,
     "backoff_secs": [30, 120, 300]
   },
   "watchdog": {
@@ -135,11 +141,12 @@ ts/src/relay_core/        内核包（零依赖 TS，编译到 ts/dist）：cont
                           runner 执行闭环 / audit 审计轮 / watchdog L2 监护人 /
                           board 看板 / guard 权限闸 / spec 变更包与门禁 /
                           constitution 宪法 / findings 证据 / brief 文本 / state 原子账本
-adapters/zcode-plugin/        ZCode 插件（本地市场清单在仓库根 marketplace.json）
+adapters/zcode-plugin/        ZCode 插件（本地市场清单在仓库根 marketplace.json；scripts/relay-mcp.mjs 为 MCP 控制面 11 工具）
 adapters/claude-code-plugin/  Claude Code 插件（未实测）
 adapters/bitfun/              BitFun 用户级 hooks 安装器
-adapters/pi-extension/        pi / omp 扩展式适配（relay.ts）
+adapters/pi-extension/        pi / omp 扩展式适配（relay.ts + profile_pi.mjs）
 adapters/universal/           AGENTS.md 片段 + 脚本副本
+ts/src/relay_hub_daemon.ts    看板 Hub 常驻守护（多项目总览，随宿主 MCP 常驻）
 docs/ADAPTERS.md          适配指南（契约层/Profile、事件归一表、能力矩阵、各宿主事实与坑）
 tools/sync-core.sh        core → adapters 整目录同步（--check 防漂移；profile 不参与）
 tests/                    黄金回放 + 账本/runner/审计/watchdog/看板/权限闸/契约测试
