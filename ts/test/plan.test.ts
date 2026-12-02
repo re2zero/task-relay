@@ -86,6 +86,15 @@ test("runVerify：pipefail 传播 + timeout + manual", () => {
   assert.equal(t5.result.exit, "timeout");
 });
 
+test("runVerify：默认超时按秒计（回归：曾按毫秒直传 spawnSync，600 变 0.6s）", () => {
+  const doc = newPlanDoc("p");
+  // sleep 1.5 > 0.6s（bug 在场必 ETIMEDOUT），≪ 600s（修复后必须跑完）
+  const t1 = plan.addTask(doc, "秒级命令", null, "sleep 1.5");
+  const [passed] = plan.runVerify(t1, process.cwd());
+  assert.equal(passed, true);
+  assert.equal(t1.result.exit, 0);
+});
+
 test("lint_plan：依赖环/未知依赖/自依赖为 error；无验收为 warn", () => {
   const doc = newPlanDoc("p");
   plan.addTask(doc, "环1", null, "true", ["T2"]);

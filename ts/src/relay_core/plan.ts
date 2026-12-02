@@ -178,7 +178,7 @@ export function planDigest(state: st.State, maxFindings = 3): string {
 // --------------------------------------------------------------------------- #
 
 export const PLAN_JSON = "plan.json";
-export const MAX_VERIFY_TIMEOUT = 600;
+export const MAX_VERIFY_TIMEOUT = 600; // 验收超时，单位秒
 export const MAX_AUTO_RETRIES = 2; // failed 任务的自动重试上限，超过靠人介入
 
 export const SCHEMA_VERSION = 2;
@@ -471,42 +471,46 @@ function hasBash(): boolean {
   return false;
 }
 
-function runVerifyCommand(cmd: string, cwd: string, timeout: number) {
+function runVerifyCommand(cmd: string, cwd: string, timeoutSecs: number) {
   // 验收命令的 subprocess 参数：优先 bash -o pipefail。
   // 验收命令常写 `… | tail -n`；/bin/sh（dash）取管道末段退出码，上游测试失败
   // 会被 tail 的 0 吞成「通过」。bash pipefail 让真实失败传播；无 bash 时退回
   // shell 形（保持旧行为，仅牺牲该保护）。
+  // spawnSync 的 timeout 按「毫秒」计，relay 侧语义是秒（对齐 GIT_TIMEOUT 先例；
+  // 曾按毫秒直传，600 变 0.6s，多命令验收必超时）——只在边界处换算。
+  const timeoutMs = timeoutSecs * 1000;
   if (process.platform !== "win32" && hasBash()) {
     return spawnSync("bash", ["-o", "pipefail", "-c", cmd], {
       cwd,
       encoding: "utf-8",
-      timeout,
+      timeout: timeoutMs,
     });
   }
-  return spawnSync("/bin/sh", ["-c", cmd], { cwd, encoding: "utf-8", timeout });
+  return spawnSync("/bin/sh", ["-c", cmd], { cwd, encoding: "utf-8", timeout: timeoutMs });
 }
 
 export function runVerify(
   task: Task,
   cwd: string,
-  timeout = MAX_VERIFY_TIMEOUT,
+  timeoutSecs = MAX_VERIFY_TIMEOUT,
 ): [boolean | null, string] {
   // 执行 shell 验收命令；返回 [passed, detail]，manual 验收返回 [null, "manual"]
+  // timeoutSecs 单位是秒（spawnSync 边界换算在 runVerifyCommand 内）
   const v = task.verify || {};
   if (v.type !== "shell" || !v.cmd) return [null, "manual"];
   let r;
   try {
-    r = runVerifyCommand(v.cmd, cwd, timeout);
+    r = runVerifyCommand(v.cmd, cwd, timeoutSecs);
   } catch (err: any) {
     task.result = { exit: "error", tail: String(err?.message || err) };
     return [false, String(err?.message || err)];
   }
   if (r.error && (r.error as any).code === "ETIMEDOUT") {
-    task.result = { exit: "timeout", tail: `验收超时（>${timeout}s）` };
+    task.result = { exit: "timeout", tail: `验收超时（>${timeoutSecs}s）` };
     return [false, task.result.tail];
   }
   if (r.status === null && r.signal) {
-    task.result = { exit: "timeout", tail: `验收超时（>${timeout}s）` };
+    task.result = { exit: "timeout", tail: `验收超时（>${timeoutSecs}s）` };
     return [false, task.result.tail];
   }
   if (r.error) {
