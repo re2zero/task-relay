@@ -728,18 +728,26 @@ export function makeServer(host, port, relayDir) {
                 boardSpawnRelay(target, ["chain", "reset"], res, send);
                 return;
             }
-            if (name === "/api/models" && req.method === "GET") { // 0.13 模型面板：CLI -p 唯一权威配置的当前值 + 可用清单（enabled 判定）
-                const diag = diagnostics.modelDiagnostics();
-                send(200, pyJson({
-                    path: diag.path,
-                    selection: diag.selection,
-                    warnings: diag.warnings,
-                    models: diag.models,
-                }));
+            if (name === "/api/models" && req.method === "GET") { // 0.13 模型面板：CLI -p 唯一权威配置的当前值 + 可用清单（API 目录证实，0.14）
+                void (async () => {
+                    try {
+                        await diagnostics.refreshModelCatalog(); // 冷缓存首拉最多 5s（逐组并行+超时封顶）
+                    }
+                    catch {
+                        /* 拉取失败按缓存/磁盘规则展示 */
+                    }
+                    const diag = diagnostics.modelDiagnostics();
+                    send(200, pyJson({
+                        path: diag.path,
+                        selection: diag.selection,
+                        warnings: diag.warnings,
+                        models: diag.models,
+                    }));
+                })().catch(() => { });
                 return;
             }
             if (name === "/api/model/select" && req.method === "POST") {
-                // 0.13 模型切换：写全局 defaultModelSelection（校验 enabled → 备份 → 原子写 → 回滚）
+                // 0.13 模型切换：写全局 defaultModelSelection（校验可用清单 → 原子写，不备份）
                 let body = "";
                 req.on("data", (c) => (body += c));
                 req.on("end", () => {
@@ -757,8 +765,10 @@ export function makeServer(host, port, relayDir) {
                         send(400, pyJson({ ok: false, error: "缺 providerId/modelId" }));
                         return;
                     }
-                    const r = diagnostics.selectModel(pid, mid);
-                    send(r.ok ? 200 : 400, pyJson(r));
+                    void diagnostics
+                        .selectModel(pid, mid)
+                        .then((r) => send(r.ok ? 200 : 400, pyJson(r)))
+                        .catch(() => send(500, pyJson({ ok: false, error: "切换失败（内部错误）" })));
                 });
                 return;
             }

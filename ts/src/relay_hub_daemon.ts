@@ -25,12 +25,6 @@ async function main(): Promise<void> {
   const rdir = rdirArg;
   if (registryArg) process.env.RELAY_BOARD_REGISTRY = registryArg;
 
-  board.regWriteForDaemon({
-    port,
-    pid: process.pid,
-    start_ticks: procStartTicksSelf(),
-  });
-
   const srv = board.makeServer("127.0.0.1", port, rdir);
   srv.on("close", () => {
     // serve 返回 = 受控停机（POST /api/stop）：清注册表干净退场
@@ -48,7 +42,21 @@ async function main(): Promise<void> {
   process.on("unhandledRejection", (reason) => {
     console.error("[hub-daemon] 未处理的 Promise 拒绝（继续服务）:", reason);
   });
-  srv.listen(port, "127.0.0.1");
+  // listen 成功再写注册表（2026-12-05 实证：先写后听会在重载下放出「注册表已见、
+  // 端口未 bind」窗口，hubStart 就绪误判 → 首个 GET 直接 ECONNREFUSED）；bind 失败
+  // 清注册表退场，不落「继续服务」兜底网。
+  srv.once("error", (err) => {
+    console.error("[hub-daemon] 端口监听失败:", err?.message || err);
+    board.regRemoveForDaemon();
+    process.exit(1);
+  });
+  srv.listen(port, "127.0.0.1", () => {
+    board.regWriteForDaemon({
+      port,
+      pid: process.pid,
+      start_ticks: procStartTicksSelf(),
+    });
+  });
 }
 
 main().catch((err) => {

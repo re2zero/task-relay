@@ -1138,8 +1138,13 @@ function segOf(cfg: Record<string, unknown>, name: string): Record<string, unkno
     : {};
 }
 
-export function cmdDoctor(_argv: string[], _ctx?: Ctx | null): void {
+export async function cmdDoctor(_argv: string[], _ctx?: Ctx | null): Promise<void> {
   // 配置生效值一览 + 模型链路诊断：一眼看出「配了什么、生效没有」。
+  try {
+    await diagnostics.refreshModelCatalog(); // 模型可用清单要 API 目录证实（0.14）
+  } catch {
+    /* 拉取失败按缓存/磁盘规则展示 */
+  }
   const cfg = guard.loadConfig();
   const lines: string[] = [];
   lines.push(`项目根：${st.projectRoot()}`);

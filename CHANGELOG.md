@@ -2,6 +2,16 @@
 
 > **版本策略（2026-11-29 起，公子定）**：插件版本号自 0.9.0 起**不随提交升级**，演进看本账本；**例外：0.9.1（2026-12-02，公子令，verify 超时修复发版）**。下方 0.8.0–0.12.0 等号码是当时的快照记录，仅作演进史查阅。
 
+## 0.14（2026-12-05，模型可用清单对齐界面 + API 目录过滤 + 切换去备份，公子两令）
+
+公子两问驱动：①「这些模型哪里来的，配置里没看到啊」——下拉框混入 7 个 opencode 幽灵型号（glm-5.2/glm-5.1/kimi-k2.6/deepseek-v4-flash/deepseek-v4-flash-vision-exp/hy4-preview/hy3）；②界面开启了 opencode 模型，刷新面板却没看到。当日三步实证拿到全貌：磁盘 `modelOrder` 是 **provider 目录缓存（19 个型号）**，而 opencode API `GET /models` **实际只供应 `deepseek-v4.1-flash`**；宿主运行时 `ListModels` 恰好列出 `opencode-go-chat-2/deepseek-v4.1-flash`（公子刚开启的）+ 各 account plan 型号，与「API 供应 ∩ 目录 − 显式禁用」完全吻合。第一版修正（仅认 `enabled:true`）据此推翻——enabled 规则只是显式开关，**界面开启态并不完整落盘，清单必须问 API**。
+
+- **API 目录过滤（问题根修）**：`diagnostics` 新增目录拉取（`GET {baseUrl}/models`，openai-chat-completions 用 Bearer、anthropic-messages 试 `/v1/models`+x-api-key，5s 超时/组，5min 缓存，测试可注入 fetcher）；**可用 = API 供应 ∩ 目录 − `enabled:false`**，无规则=默认可用（CLI 实证可用，运行时亦然）；同 apiKey 多实例视为同一服务——端点继承组内带 `api` 块的成员（宿主 `opencode-go-chat-2` 无 api 块即靠此），归属 `providerOrder` 末位未禁用成员（镜像界面新建 `*-2` 为准）；account 类（无 key）拉不到目录，按磁盘规则展示；目录不可知的组整体不列并给警告（宁可少列不列幽灵）。`refreshModelCatalog` 接入看板 GET/POST 与 `relay doctor`（doctor 转 async）。
+- **切换去备份（公子令：设置不需要备份）**：`selectModel` 删备份/回滚支路（`bak-relay-*` 三份滚动保留逻辑废）——tmp+rename 原子写本就保证中途失败原文件不动；审计 `model-switch.log` 保留（去 `backup` 字段）。前端文案同步（「原配置已自动备份」删）。宿主当日遗留 `.bak-relay-20261205-130418` 已清（删前验证：仅 defaultModelSelection 与现值异，余全同）。
+- **顺带根修两处既有 flake（本轮全量连跑实证）**：①守护**先写注册表后 listen**——重载下 hubStart 见注册表即判就绪，首 GET 落在 bind 前直接 ECONNREFUSED，测试失败又跳过 api/stop → 泄漏守护毒化下一轮（13:11/13:13/13:14 三次泄漏皆此）；改为 listen 回调里写注册表 + bind 失败清注册表退场（不落「继续服务」兜底网）。②runner tee 日志 `file.end()` 不等 flush 就读 `out_tail`——重载下尾块丢失；改为等待 end 回调再结算。
+- **测试**：157 例全绿（diagnostics：可用清单合成/API 过滤/同 key 归属/目录拉取失败警告/selectModel 三态拒绝与幂等，假 fetcher 注入；board_guard：无规则可切 + 禁用 400 + 不落 bak）。连跑三轮全绿确认 flake 根修；泄漏守护与陈旧注册表已清。
+- **部署**：版本不升，sync-core 三适配器一致 + 0.9.1 缓存内容刷新 + 8770 宿主守护重启。宿主清单当场核对：`opencode-go-chat-2/deepseek-v4.1-flash`（api 证实）+ individual/start 两个 account GLM-5.3-Flash，与运行时 `ListModels` 一致（offpeak/highspeed 不在磁盘 providerRules，CLI 无法指向，不列）。
+
 ## 0.13（2026-12-05，五问题改造：模型切换·看板加固·通道钉死·详情·重开）
 
 公子报告五问题，全部根因当日实证定位（含三组关键实验），按变更包 `.relay/spec/v0.13-board-and-recovery/` 双门放行实施。

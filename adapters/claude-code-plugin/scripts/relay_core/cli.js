@@ -1062,8 +1062,14 @@ function segOf(cfg, name) {
         ? seg
         : {};
 }
-export function cmdDoctor(_argv, _ctx) {
+export async function cmdDoctor(_argv, _ctx) {
     // 配置生效值一览 + 模型链路诊断：一眼看出「配了什么、生效没有」。
+    try {
+        await diagnostics.refreshModelCatalog(); // 模型可用清单要 API 目录证实（0.14）
+    }
+    catch {
+        /* 拉取失败按缓存/磁盘规则展示 */
+    }
     const cfg = guard.loadConfig();
     const lines = [];
     lines.push(`项目根：${st.projectRoot()}`);

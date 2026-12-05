@@ -708,9 +708,15 @@ export async function cmdRun(argv, ctx) {
                         new Promise((r) => setTimeout(r, 2000)),
                     ]);
                 }
-                // 子会话已退，关本轮日志文件流（tee 目标；pipe 端 end:false 手动收尾）
+                // 子会话已退，关本轮日志文件流并等 flush（tee 目标；pipe 端 end:false 手动收尾）。
+                // 2026-12-05 实证：end() 不等待时重载下 tailOfFile 读不到尾块，out_tail 丢标记行。
                 try {
-                    item.file?.end();
+                    await new Promise((resolve) => {
+                        if (item.file)
+                            item.file.end(() => resolve());
+                        else
+                            resolve();
+                    });
                 }
                 catch {
                     /* 关流失败无碍 */

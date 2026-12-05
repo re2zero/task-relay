@@ -238,7 +238,7 @@ function shell() {
   renderNav();
   loadModels();
 }
-/* 0.13 模型面板：读全局 defaultModelSelection + 可用清单，一键切换（写前自动备份） */
+/* 0.13 模型面板：读全局 defaultModelSelection + 可用清单（界面开启才列），一键切换 */
 async function loadModels() {
   const panel = document.getElementById("modelPanel");
   if (!panel || MODE !== "hub") return;
@@ -263,7 +263,7 @@ async function loadModels() {
     const cur = d.selection.providerId + "/" + d.selection.modelId;
     const hit = enabled.find(m => m.providerId + "/" + m.modelId === cur);
     if (hit) sel.value = cur;
-    else if (msg) msg.textContent = "当前默认 " + cur + " 不在可用清单（坏值回落中）";
+    else if (msg) msg.textContent = "当前默认 " + cur + " 不在可用清单（已禁用或 API 未供应）";
   }
   if (d.warnings && d.warnings.length && msg && !msg.textContent) {
     msg.textContent = d.warnings[0];
@@ -283,7 +283,7 @@ async function switchModel() {
       body: JSON.stringify({providerId, modelId}),
     });
     const d = await r.json();
-    if (msg) msg.textContent = d.ok ? "已切换（原配置已自动备份）" : "失败：" + (d.error || r.status);
+    if (msg) msg.textContent = d.ok ? "已切换" : "失败：" + (d.error || r.status);
   } catch (e) {
     if (msg) msg.textContent = "请求失败：" + e;
   }

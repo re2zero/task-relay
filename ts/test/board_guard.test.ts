@@ -123,10 +123,11 @@ function sampleModels(): Record<string, unknown> {
     config: {
       providerOrder: ["prov-a"],
       providerConfigRules: {
-        providerRules: [{ providerId: "prov-a", config: { modelOrder: ["m-ok", "m-off"] } }],
+        providerRules: [{ providerId: "prov-a", config: { modelOrder: ["m-ok", "m-off", "m-none"] } }],
       },
       modelConfigRules: {
         providerModelRules: [
+          { providerId: "prov-a", modelId: "m-ok", config: { enabled: true } },
           { providerId: "prov-a", modelId: "m-off", config: { enabled: false } },
         ],
         manualProviderModelRules: [],
@@ -136,35 +137,36 @@ function sampleModels(): Record<string, unknown> {
   };
 }
 
-test("api/models + api/model/select：清单/切换/禁用拒绝/备份落地", async () => {
+test("api/models + api/model/select：清单/切换/禁用拒绝/幂等", async () => {
   const prev = process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE;
   const cfgPath = modelFixture(sampleModels());
   process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = cfgPath;
   const srv: net.Server = board.makeServer("127.0.0.1", 0, st.relayDir());
   try {
     const port = await listen(srv);
-    // 清单：selection + enabled 判定
+    // 清单：selection + enabled 判定（仅 false 禁用；无规则=默认可用）
     const list = await get(port, "/api/models");
     assert.equal(list.code, 200);
     const lj = JSON.parse(list.body);
     assert.deepEqual(lj.selection, { providerId: "prov-a", modelId: "m-off" });
     assert.equal(lj.models.find((m: any) => m.modelId === "m-ok").enabled, true);
-    assert.equal(lj.models.find((m: any) => m.modelId === "m-off").enabled, false);
+    assert.equal(lj.models.find((m: any) => m.modelId === "m-off"), undefined);
+    assert.equal(lj.models.find((m: any) => m.modelId === "m-none").enabled, true);
     // 切到禁用模型 → 400
     const bad = await post(port, "/api/model/select", { providerId: "prov-a", modelId: "m-off" });
     assert.equal(bad.code, 400);
-    // 切到可用模型 → 200，文件变更
-    const good = await post(port, "/api/model/select", { providerId: "prov-a", modelId: "m-ok" });
-    assert.equal(good.code, 200);
+    // 切到无规则模型 → 200（默认可用），文件变更；不落地任何 bak 文件（公子令：设置不备份）
+    const none = await post(port, "/api/model/select", { providerId: "prov-a", modelId: "m-none" });
+    assert.equal(none.code, 200);
     const after = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
-    assert.deepEqual(after.config.defaultModelSelection, { providerId: "prov-a", modelId: "m-ok" });
-    // 备份落地（bak-relay- 前缀）
+    assert.deepEqual(after.config.defaultModelSelection, { providerId: "prov-a", modelId: "m-none" });
     const dir = path.dirname(cfgPath);
-    assert.ok(
-      fs.readdirSync(dir).some((n) => n.startsWith("provider_config.json.bak-relay-")),
+    assert.equal(
+      fs.readdirSync(dir).filter((n) => n.startsWith("provider_config.json.bak-relay-")).length,
+      0,
     );
     // 幂等：再切同值 ok
-    const again = await post(port, "/api/model/select", { providerId: "prov-a", modelId: "m-ok" });
+    const again = await post(port, "/api/model/select", { providerId: "prov-a", modelId: "m-none" });
     assert.equal(again.code, 200);
   } finally {
     if (prev === undefined) delete process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE;
@@ -173,10 +175,10 @@ test("api/models + api/model/select：清单/切换/禁用拒绝/备份落地", 
   }
 });
 
-test("selectModel：配置损坏时拒绝写入", () => {
+test("selectModel：配置损坏时拒绝写入", async () => {
   const p = path.join(st.relayDir(), "..", "broken-model.json");
   fs.writeFileSync(path.resolve(p), "{broken", "utf-8");
-  const r = diagnostics.selectModel("x", "y", path.resolve(p));
+  const r = await diagnostics.selectModel("x", "y", path.resolve(p));
   assert.equal(r.ok, false);
   assert.match(r.error!, /无法读取/);
 });
