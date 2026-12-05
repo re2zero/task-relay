@@ -4,7 +4,7 @@
     {
       "name": "session-relay",
       "source": "./adapters/zcode-plugin",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "description": "Agent auto task manager: plan -> auto-execute -> session relay. Capability-profiled adapters (port/adapter architecture), task ledger (plan.json), code-launched unattended chain with verify and fuses.",
       "displayName": "Session Relay",
       "displayName_i18n": {
