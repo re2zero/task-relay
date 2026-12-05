@@ -27,9 +27,9 @@ echo "$SR"
 - **approve**：运行 `node "$SR" approve proposal|plan`（有 MCP 工具则调 `relay_approve`）；proposal=门1（clarify→design），plan=门2（design/plan→execute，先跑 `task lint` 且零 error、账本非空）。**门禁放行必须用户在场明确同意——用户说「批准/同意/可以」后才能代调，用户未表态就调用是违规**；无人值守会话内脚本会拒绝。
 - **archive**：全任务 done 后运行 `node "$SR" archive`，把 PLAN/账本/宪法/变更包/交接归档到 `.relay/archive/<date>-<plan>/`。
 - **board**：运行 `node "$SR" board start`——守护化启动 Hub 看板（自动发现本机所有带 .relay 的项目：总览墙 + `?p=项目名` 切换 + 泳道 kanban + 任务详情抽屉 + 轮次预算/心跳/watchdog 健康块），把返回的【总览 URL】和【本项目 URL】以 markdown 链接贴进会话供公子点击；`board stop` 停止守护（complete 收尾后提醒公子收看板）；`board status` 查存活。看板是账本的只读投影，结算/门禁/阶段变化自动反映，模型永不直接编辑。
-- **next**（接力入口）：运行 `node "$SR" next` 获取简报 → 读简报指到的最新 `HANDOFF-*.md` 全文 → 调 `ReadSessionContext` 工具（`strategy="handoff"`，`sessionId` 取交接文档/账本里上一会话的 id）拉取上一会话上下文 → 向用户用不超过三行汇报「上次到哪、本次做什么、第一个动作」→ 有任务账本先 `node "$SR" next-task` 领任务并 `task claim`，直接按「下一步精确动作」开干，不重新调查已定事项。
+- **next**（接力入口）：运行 `node "$SR" next` 获取简报 → 读简报指到的最新 `HANDOFF-*.md` 全文 → 调 `ReadSessionContext` 工具（`strategy="handoff"`，`sessionId` 取交接文档/账本里上一会话的 id）拉取上一会话上下文 → 向用户用不超过三行汇报「上次到哪、本次做什么、第一个动作」→ 有任务账本先 `node "$SR" next-task --mode local` 领任务并 `task claim`，直接按「下一步精确动作」开干（不带 --mode 时缺省转无头链——交互会话就地实施一律显式 `--mode local`），不重新调查已定事项。
 - **task**：`node "$SR" task <add|list|lint|done|blocked|todo|claim|verify> …`；`add` 支持 `--verify/--depends/--deliver/--cleanup`，`lint` 是门2 前的规划期静态检查（依赖环/未知依赖/交付路径交集/粒度）。用法见技能「任务账本」节，把结果简报给用户。
-- **next-task**：运行 `node "$SR" next-task`，按输出领取（`task claim`）并直接开工。
+- **next-task**：运行 `node "$SR" next-task [--mode headless|local]`。缺省（headless）把任务转无人值守链执行并返回确认——**当前会话不要实施**；`--mode local` 才返回领取指引，按输出领取（`task claim`）并直接开工。
 - **status**：运行 `node "$SR" status`，把账本、任务进度与当前焦点简报给用户。
 - **handoff**：确认 `.relay/journal/HANDOFF-*.md` 已按 session-relay 技能的模板写好（未写则先按交接三步补齐），再运行 `node "$SR" handoff` 登记。auto_relay 开启时**脚本会直接拉起无人值守接力链**：输出「接力链已拉起（pid=N）」或「接力链已在运行」即确认收尾——告知用户本会话可以关闭，**不要重复拉链、不要调 CronCreate/排程工具**（旧版 cron 自续链已废弃：自动化会话无权再排程，prompt 会塞回当前会话）；仅当输出含【自动接力】指引（代码拉链失败回退）时才按指引手动拉链。
 - **skip**：运行 `node "$SR" skip`，告知本会话已与计划解绑。

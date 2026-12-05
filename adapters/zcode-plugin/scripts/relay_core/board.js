@@ -12,6 +12,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { pyJson, pyJsonIndented } from "./pyjson.js";
+import * as diagnostics from "./diagnostics.js";
 import * as plan from "./plan.js";
 import * as spec from "./spec.js";
 import * as st from "./state.js";
@@ -53,7 +54,9 @@ function fmtAge(sec) {
 }
 function runsOf(p, limit = RUNS_LIMIT) {
     const rows = [];
-    for (const line of readText(p).split("\n")) {
+    // 0.13 降载：只读尾部（runs.jsonl 只增不减，全文解析随长跑线性变贵）。
+    // 首半行/坏行 JSON.parse 失败自然跳过。
+    for (const line of st.tailOfFile(p, 65536).split("\n")) {
         const s = line.trim();
         if (!s)
             continue;
@@ -72,7 +75,7 @@ function auditsOf(p) {
     const rows = [];
     let names;
     try {
-        names = fs.readdirSync(p).sort();
+        names = fs.readdirSync(p).sort().slice(-20); // 0.13 降载：只看最近 20 份
     }
     catch {
         return rows;
@@ -113,7 +116,7 @@ export function collect(relayDir) {
     }
     const current = state.current_milestone || doc.milestone || "-";
     const alert = readText(path.join(d, "ALERT.md"));
-    const restarts = (readText(path.join(d, "watchdog.log")).match(/已拉起/g) || []).length;
+    const restarts = (st.tailOfFile(path.join(d, "watchdog.log"), 65536).match(/已拉起/g) || []).length;
     const now = new Date();
     const p2 = (n) => String(n).padStart(2, "0");
     return {
@@ -451,6 +454,10 @@ function hubDaemonEntry() {
     // dist/src/relay_core/board.js → dist/src/relay_hub_daemon.js
     return path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "relay_hub_daemon.js");
 }
+export function relayCliPath() {
+    // dist/src/relay_core/board.js → dist/src/relay.js（0.13 看板写操作经它 spawn 同版本 CLI）
+    return path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "relay.js");
+}
 export async function hubStart(relayDir) {
     // 守护化启动 Hub：独立子进程脱离会话（对齐 python 双 fork），写注册表；已存活则幂等返回
     const existing = hubRegistry();
@@ -461,6 +468,7 @@ export async function hubStart(relayDir) {
     const child = spawn(process.execPath, [hubDaemonEntry(), String(port), rdir, registryPath()], {
         detached: true,
         stdio: "ignore",
+        env: { ...process.env, RELAY_CLI_PATH: relayCliPath() }, // 0.13：守护写操作定位同版本 CLI
     });
     child.unref();
     const deadline = Date.now() + 5000;
@@ -508,96 +516,312 @@ export function hubStop() {
 // --------------------------------------------------------------------------- #
 // HTTP 服务（Hub 与单项目 serve）                                              #
 // --------------------------------------------------------------------------- #
+function resolveProjectTarget(pname, relayDir) {
+    // ?p=<项目名> → 该项目 .relay；无 p → Hub 所属项目自身（与 /board.json 同语义）
+    if (!pname)
+        return relayDir;
+    const proj = cachedProjects(relayDir).find((r) => r.name === pname);
+    return proj ? path.join(proj.path, ".relay") : null;
+}
+function chainLockFresh(lockPath) {
+    // 残锁（进程已死）可清；新鲜锁（10 分钟内有心跳写入）拒清——防误杀活链
+    try {
+        const age = (Date.now() - fs.statSync(lockPath).mtimeMs) / 1000;
+        return age < 600;
+    }
+    catch {
+        return false;
+    }
+}
+function boardSpawnRelay(targetDir, argv, res, send) {
+    // 看板写操作落地：spawn RELAY_CLI_PATH（hubStart 注入的同版本 relay.js），
+    // 钉 ZCODE_PROJECT_DIR 于目标项目；超时 15s 杀，结果 JSON 回包。
+    const cli = process.env.RELAY_CLI_PATH || "";
+    if (!cli || !fs.existsSync(cli)) {
+        send(501, pyJson({
+            ok: false,
+            error: "守护缺 RELAY_CLI_PATH（旧版守护）：请手动执行 relay.js " + argv.join(" "),
+        }));
+        return;
+    }
+    const child = spawn(process.execPath, [cli, ...argv], {
+        cwd: path.dirname(targetDir),
+        env: { ...process.env, ZCODE_PROJECT_DIR: path.dirname(targetDir) },
+        stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    const timer = setTimeout(() => {
+        try {
+            child.kill("SIGKILL");
+        }
+        catch {
+            /* 已退 */
+        }
+    }, 15000);
+    child.stdout?.on("data", (c) => (out += c));
+    child.stderr?.on("data", (c) => (out += c));
+    child.on("error", (e) => {
+        clearTimeout(timer);
+        send(500, pyJson({ ok: false, error: `spawn 失败：${e.message}` }));
+    });
+    child.on("close", (code) => {
+        clearTimeout(timer);
+        send(200, pyJson({ ok: code === 0, exit: code, output: out.slice(-2000) }));
+    });
+}
+function taskDetail(d, tid) {
+    const doc = readJson(path.join(d, "plan.json"), {});
+    if (doc && typeof doc === "object" && !Array.isArray(doc))
+        plan.migrateDoc(doc);
+    const tasks = (doc.tasks || []).filter((t) => t && typeof t === "object");
+    const task = tasks.find((x) => x.id === tid) || null;
+    const runs = runsOf(path.join(d, "runs.jsonl"), 500).filter((r) => r.task === tid);
+    const last = runs.length ? runs[runs.length - 1] : null;
+    let logTail = "";
+    let prompt = "";
+    if (last && typeof last.log === "string" && last.log) {
+        logTail = st.tailOfFile(path.join(d, last.log), 2048);
+        prompt = readText(path.join(d, last.log.replace(/\.log$/, ".prompt.md")));
+    }
+    return {
+        task,
+        runs: runs.slice(-20),
+        prompt: prompt || (last?.prompt_head ?? ""),
+        prompt_head: last?.prompt_head ?? "",
+        log_tail: logTail,
+        log: last?.log ?? null,
+    };
+}
+function journalData(d) {
+    // HANDOFF 列表 + 最新正文（限 16KB——交接文档是接力协议的进度真相源）
+    const dir = path.join(d, "journal");
+    let names = [];
+    try {
+        names = fs.readdirSync(dir).filter((n) => /^HANDOFF-\d+\.md$/.test(n)).sort();
+    }
+    catch {
+        /* 无 journal 目录 */
+    }
+    const list = names.map((n) => {
+        let mtime = null;
+        try {
+            mtime = fs.statSync(path.join(dir, n)).mtime.toISOString();
+        }
+        catch {
+            /* 已消失 */
+        }
+        return { name: n, mtime };
+    });
+    let latest = null;
+    if (names.length) {
+        const last = names[names.length - 1];
+        latest = { name: last, body: readText(path.join(dir, last)).slice(0, 16384) };
+    }
+    return { list, latest };
+}
 export function makeServer(host, port, relayDir) {
     // Hub HTTP 服务：/board.html 应用、/board.json?p=项目、/hub.json 总览、POST /api/stop 受控停机。
     // 受控停机：先回包再异步 close（python 版经非 handler 线程防死锁；Node 无此约束，语义一致）。
     const appHtml = renderHtml(collect(relayDir));
+    // 0.13 降载：/hub.json 的活取数（全项目 collect）2s 微缓存——前端多标签页 5s 轮询
+    // 叠加时避免同窗重复全量读盘；看板语义容忍 2s 陈旧。
+    const collectCache = new Map();
+    const collectCached = (d) => {
+        const hit = collectCache.get(d);
+        if (hit && Date.now() - hit.at < 2000)
+            return hit.data;
+        const data = collect(d);
+        collectCache.set(d, { at: Date.now(), data });
+        return data;
+    };
     const srv = http.createServer((req, res) => {
-        const u = new URL(req.url || "/", "http://localhost");
-        const send = (code, body, ctype = "application/json; charset=utf-8") => {
-            const buf = Buffer.isBuffer(body) ? body : Buffer.from(body, "utf-8");
-            res.writeHead(code, {
-                "Content-Type": ctype,
-                "Content-Length": buf.length,
-                "Cache-Control": "no-store",
-            });
-            res.end(buf);
-        };
-        const name = u.pathname.replace(/\/+$/, "") || "/";
-        if (name === "/api/stop" && req.method === "POST") {
-            // 受控停机：只停看板页面服务，任务与账本不受影响；退出时清注册表
-            send(200, '{"ok":true}');
-            setTimeout(() => {
-                srv.close();
-                try {
-                    fs.unlinkSync(registryPath());
-                }
-                catch {
-                    /* 本就没有 */
-                }
-            }, 0);
-            return;
-        }
-        if (name === "/api/unregister" && req.method === "POST") {
-            // 面板手动清理注册条目（source=scan 的扫描条目无注册可删 → ok=false）
-            let body = "";
-            req.on("data", (c) => (body += c));
-            req.on("end", () => {
-                let target = "";
-                try {
-                    target = String(JSON.parse(body || "{}").path || "");
-                }
-                catch {
-                    /* 非法 body 按空处理 */
-                }
-                send(200, pyJson({ ok: target ? regRemoveProject(target) : false }));
-            });
-            return;
-        }
-        if (name === "/" || name === "/index.html" || name === "/board.html") {
-            send(200, appHtml, "text/html; charset=utf-8");
-        }
-        else if (name === "/hub.json") {
-            const rows = [];
-            for (const r of cachedProjects(relayDir)) {
-                try {
-                    // 总览活取数：项目卡显示实时阶段/进度而非发现时的快照
-                    const d = collect(path.join(r.path, ".relay"));
-                    rows.push({
-                        ...r,
-                        status: d.status ?? "-",
-                        stage: d.stage ?? "-",
-                        percent: d.percent ?? 0,
-                        done: d.done ?? 0,
-                        total: d.total ?? 0,
-                        heartbeat_age: d.heartbeat_age ?? null,
-                        alert: Boolean(d.alert),
-                    });
-                }
-                catch {
-                    rows.push(r); // 单项目读失败不拖垮总览
-                }
-            }
-            send(200, pyJson({ projects: rows }));
-        }
-        else if (name === "/board.json") {
-            const pname = u.searchParams.get("p") || "";
-            let target;
-            if (pname) {
-                const proj = cachedProjects(relayDir).find((r) => r.name === pname);
-                target = proj ? path.join(proj.path, ".relay") : null;
-            }
-            else {
-                target = relayDir; // 无 p 参数 = Hub 所属项目自身
-            }
-            if (!target) {
-                send(404, '{"error":"project not found"}');
+        // 0.13 加固：客户端异常断开（RST/半途关闭）对 req/res 发 error 事件——
+        // 无监听即 uncaughtException 进程死亡（看板「时间长了无响应」的修复面）。
+        req.on("error", () => { });
+        res.on("error", () => { });
+        try {
+            const u = new URL(req.url || "/", "http://localhost");
+            const send = (code, body, ctype = "application/json; charset=utf-8") => {
+                const buf = Buffer.isBuffer(body) ? body : Buffer.from(body, "utf-8");
+                res.writeHead(code, {
+                    "Content-Type": ctype,
+                    "Content-Length": buf.length,
+                    "Cache-Control": "no-store",
+                });
+                res.end(buf);
+            };
+            const name = u.pathname.replace(/\/+$/, "") || "/";
+            if (name === "/api/stop" && req.method === "POST") {
+                // 受控停机：只停看板页面服务，任务与账本不受影响；退出时清注册表
+                send(200, '{"ok":true}');
+                setTimeout(() => {
+                    srv.close();
+                    try {
+                        fs.unlinkSync(registryPath());
+                    }
+                    catch {
+                        /* 本就没有 */
+                    }
+                }, 0);
                 return;
             }
-            send(200, renderJson(collect(target)));
+            if (name === "/api/unregister" && req.method === "POST") {
+                // 面板手动清理注册条目（source=scan 的扫描条目无注册可删 → ok=false）
+                let body = "";
+                req.on("data", (c) => (body += c));
+                req.on("end", () => {
+                    let target = "";
+                    try {
+                        target = String(JSON.parse(body || "{}").path || "");
+                    }
+                    catch {
+                        /* 非法 body 按空处理 */
+                    }
+                    send(200, pyJson({ ok: target ? regRemoveProject(target) : false }));
+                });
+                return;
+            }
+            if (name.startsWith("/api/task/") && req.method === "GET") {
+                // 0.13 任务详情：任务全量 + 该任务轮次时间线 + 提示词全文 + 日志尾（doing=实时进度）
+                const tid = decodeURIComponent(name.slice("/api/task/".length));
+                const target = resolveProjectTarget(u.searchParams.get("p") || "", relayDir);
+                if (!target) {
+                    send(404, '{"error":"project not found"}');
+                    return;
+                }
+                send(200, pyJson(taskDetail(target, tid)));
+                return;
+            }
+            if (name === "/api/journal" && req.method === "GET") {
+                // 0.13 交接视图：HANDOFF 列表 + 最新一份正文（限 16KB）
+                const target = resolveProjectTarget(u.searchParams.get("p") || "", relayDir);
+                if (!target) {
+                    send(404, '{"error":"project not found"}');
+                    return;
+                }
+                send(200, pyJson(journalData(target)));
+                return;
+            }
+            if (name.startsWith("/api/task/") && name.endsWith("/reset") && req.method === "POST") {
+                // 0.13 看板一键重开：守护 spawn 同版本 relay.js task reset（RELAY_CLI_PATH 由 hubStart 注入）
+                const tid = decodeURIComponent(name.slice("/api/task/".length, -"/reset".length));
+                const target = resolveProjectTarget(u.searchParams.get("p") || "", relayDir);
+                if (!target) {
+                    send(404, '{"error":"project not found"}');
+                    return;
+                }
+                boardSpawnRelay(target, ["task", "reset", tid], res, send);
+                return;
+            }
+            if (name === "/api/chain/reset" && req.method === "POST") {
+                // 0.13 看板清障重启：预算/ALERT/残锁全清（chain 忙时拒绝）
+                const target = resolveProjectTarget(u.searchParams.get("p") || "", relayDir);
+                if (!target) {
+                    send(404, '{"error":"project not found"}');
+                    return;
+                }
+                if (fs.existsSync(path.join(target, "chain.lock")) &&
+                    chainLockFresh(path.join(target, "chain.lock"))) {
+                    send(409, pyJson({ ok: false, error: "链正在运行（chain.lock 新鲜）——先停链再清障" }));
+                    return;
+                }
+                boardSpawnRelay(target, ["chain", "reset"], res, send);
+                return;
+            }
+            if (name === "/api/models" && req.method === "GET") { // 0.13 模型面板：CLI -p 唯一权威配置的当前值 + 可用清单（enabled 判定）
+                const diag = diagnostics.modelDiagnostics();
+                send(200, pyJson({
+                    path: diag.path,
+                    selection: diag.selection,
+                    warnings: diag.warnings,
+                    models: diag.models,
+                }));
+                return;
+            }
+            if (name === "/api/model/select" && req.method === "POST") {
+                // 0.13 模型切换：写全局 defaultModelSelection（校验 enabled → 备份 → 原子写 → 回滚）
+                let body = "";
+                req.on("data", (c) => (body += c));
+                req.on("end", () => {
+                    let pid = "";
+                    let mid = "";
+                    try {
+                        const j = JSON.parse(body || "{}");
+                        pid = String(j.providerId || "");
+                        mid = String(j.modelId || "");
+                    }
+                    catch {
+                        /* 非法 body 按空处理 */
+                    }
+                    if (!pid || !mid) {
+                        send(400, pyJson({ ok: false, error: "缺 providerId/modelId" }));
+                        return;
+                    }
+                    const r = diagnostics.selectModel(pid, mid);
+                    send(r.ok ? 200 : 400, pyJson(r));
+                });
+                return;
+            }
+            if (name === "/" || name === "/index.html" || name === "/board.html") {
+                send(200, appHtml, "text/html; charset=utf-8");
+            }
+            else if (name === "/hub.json") {
+                const rows = [];
+                for (const r of cachedProjects(relayDir)) {
+                    try {
+                        // 总览活取数：项目卡显示实时阶段/进度而非发现时的快照（2s 微缓存）
+                        const d = collectCached(path.join(r.path, ".relay"));
+                        rows.push({
+                            ...r,
+                            status: d.status ?? "-",
+                            stage: d.stage ?? "-",
+                            percent: d.percent ?? 0,
+                            done: d.done ?? 0,
+                            total: d.total ?? 0,
+                            heartbeat_age: d.heartbeat_age ?? null,
+                            alert: Boolean(d.alert),
+                        });
+                    }
+                    catch {
+                        rows.push(r); // 单项目读失败不拖垮总览
+                    }
+                }
+                send(200, pyJson({ projects: rows }));
+            }
+            else if (name === "/board.json") {
+                const pname = u.searchParams.get("p") || "";
+                let target;
+                if (pname) {
+                    const proj = cachedProjects(relayDir).find((r) => r.name === pname);
+                    target = proj ? path.join(proj.path, ".relay") : null;
+                }
+                else {
+                    target = relayDir; // 无 p 参数 = Hub 所属项目自身
+                }
+                if (!target) {
+                    send(404, '{"error":"project not found"}');
+                    return;
+                }
+                send(200, renderJson(collect(target)));
+            }
+            else {
+                send(404, "not found");
+            }
         }
-        else {
-            send(404, "not found");
+        catch (e) {
+            // 0.13 加固：任何路由内的同步异常按 500 兜底，守护进程绝不因单请求死亡。
+            try {
+                const buf = Buffer.from(pyJson({ error: String(e?.message || e) }), "utf-8");
+                res.writeHead(500, {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Content-Length": buf.length,
+                    "Cache-Control": "no-store",
+                });
+                res.end(buf);
+            }
+            catch {
+                /* 连接已毁，无从回包 */
+            }
         }
     });
     return srv;

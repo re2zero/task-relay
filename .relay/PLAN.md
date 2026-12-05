@@ -15,25 +15,22 @@ Out of scope：多计划并行（P3）、Windows 适配、无头编排器开可�
 - [x] M1 流水线基建
 ## 当前焦点
 - 当前里程碑：M1 流水线基建（已完成）
-- 下一步精确动作：M1 已收口（T1–T10 全部 done，E2E/杀链/systemd/权限闸演练通过）。后续交公子决策：①审阅工作区未提交改动（T1–T10 全部改动仍未 commit；push 需明示）；②评估 0.8.0 发布与本机插件缓存升级（当前 `~/.zcode/cli/plugins/cache/dev-zero-relay/session-relay/0.7.0` 不含 T1+ 能力）；③决定本项目是否保留 watchdog systemd timer（演练后已 uninstall，dogfooding 建议保留但需确认）。
+- 下一步精确动作：答完 proposal.md 的澄清问题，然后由负责人 /relay approve proposal 过门1
 
 ## 阶段拆解（当前里程碑内，可选）
 
 <!-- 由 relay.js task/phase 命令生成，真相源 .relay/plan.json；发现记 findings：relay.js note "…" -->
 
-- [x] T1 T1 账本 v2：schema 增量+task add 新字段+规划期 lint
-- [x] T2 T2 spec 变更包+constitution+门禁状态机+/relay new|approve
-- [x] T3 T3 runner L1 加固：轮级超时+崩溃分离计数退避+心跳+预算熔断
-- [x] T4 T4 权限策略闸：PreToolUse/PermissionRequest 钩子 deny 白名单
-- [x] T5 T5 审计轮：独立会话质量门+打回结算+audit_rounds 上限
-- [x] T6 T6 watchdog：心跳判据+休眠免疫+systemd install+ALERT
-- [x] T7 T7 看板渲染器：board.md+board.html 双输出+结算侧刷新接线
-- [x] T8 T8 session-tool 通道：capabilities+交接/Stop 指引文案+profile 更新
-- [x] T9 T9 测试横切：新模块单测齐+golden 重生成+CI 绿
-- [x] T10 T10 E2E 演练+文档：relay-lab 全链+杀链演练+权限闸演练+README/PROTOCOL 更新
-- [x] T11 T11 看板 v2：重甲渲染器(内联JSON+JS活刷新+阶段流水条+任务卡墙)+board serve 本地服务
-- [x] T12 T12 看板 v3：Hub 守护服务(自动发现多项目+总览墙+?p 切换)+board start/stop/status 守护化+泳道kanban+任务详情抽屉+预算条
-- [x] T13 T13 看板 v3.1：侧栏项目导航+总览页停止服务按钮(POST /api/stop 受控停机)+主题三态(系统/深/浅)对齐 ZCode 风格
+- [x] T1 T1 配置schema定稿+relay段+doctor模型链路诊断
+- [x] T2 T2 看板守护加固：异常兜底+watchdog/MCP幂等hubStart+尾部读+微缓存
+- [x] T3 T3 看板模型接口：GET/api/models+POST/api/model/select备份原子写+UI模型面板
+- [x] T4 T4 前端断连横幅+指数退避轮询+最后成功时间显示
+- [x] T5 T5 next-task mode分流默认headless转无头链+MCP认领mcp:前缀+文案改写
+- [x] T6 T6 runner详情落盘：runs/T#-N.log+runs.jsonl扩展prompt_head/out_tail+stdio查实
+- [x] T7 T7 看板详情API：/api/task/<id>+<api>/journal+抽屉四区块（提示词/日志尾/轮次/交接）
+- [x] T8 T8 失败重开一条龙：task reset+chain reset+next-task指引+看板重开/清障按钮
+- [x] T9 T9 健康检查防线：API错误特征轮作废+自报done/verify审计门封堵+提示词补结算条款
+- [x] T10 T10 文档对齐PROTOCOL/README/ADAPTERS/CHANGELOG+市场快照部署+守护重启
 
 ## 决策与死路（追加式）
 - 2026-11-27 初始化计划。

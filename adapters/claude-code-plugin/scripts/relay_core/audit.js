@@ -285,10 +285,11 @@ export function settle(task, _doc) {
 // --------------------------------------------------------------------------- #
 // 会话启动（独立无头会话）与 CLI 手动重审                                        #
 // --------------------------------------------------------------------------- #
-export async function runSession(prompt, tpl, agent, timeoutSecs) {
+export async function runSession(prompt, tpl, agent, timeoutSecs, logRel) {
     // 起独立审计无头会话并等它结束；返回 exit 记录（同 runner：超时/僵尸为 "timeout"/"idle"）。
     // 提示词经环境变量注入（runner.renderAgentCmd），不拼进命令行：
     // 宪法条目/上轮意见里的 ``$``、反引号、引号不会被 shell 展开或命令替换。
+    // 0.13：logRel 给定时输出 tee 到该相对路径（.relay/ 下），供看板/健康检查回看。
     const runner = await import("./runner.js"); // 延迟导入：runner 反向依赖本模块，避免模块环
     const [cmd, extraEnv] = runner.renderAgentCmd(tpl, prompt, st.projectRoot());
     const env = { ...process.env, ...extraEnv };
@@ -296,13 +297,37 @@ export async function runSession(prompt, tpl, agent, timeoutSecs) {
     env.RELAY_HEADLESS = "1"; // 无头能力降级
     console.log(`[chain] 审计轮启动（宿主 ${agent || "自定义"}，输出 ` +
         `${path.join(st.relayDir(), AUDIT_DIR)}/）`);
+    let file = null;
+    if (logRel) {
+        try {
+            const abs = path.join(st.relayDir(), logRel);
+            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            file = fs.createWriteStream(abs, { flags: "a" });
+        }
+        catch {
+            file = null;
+        }
+    }
     const child = spawn("/bin/sh", ["-c", cmd], {
         cwd: st.projectRoot(),
         env,
         detached: process.platform !== "win32",
-        stdio: ["ignore", "inherit", "inherit"],
+        stdio: ["ignore", "pipe", "pipe"],
     });
+    for (const src of [child.stdout, child.stderr]) {
+        if (!src)
+            continue;
+        src.pipe(process.stdout);
+        if (file)
+            src.pipe(file, { end: false });
+    }
     const { rec } = await runner.waitProc(child, (timeoutSecs || SESSION_TIMEOUT) * 1000, 0);
+    try {
+        file?.end();
+    }
+    catch {
+        /* 关流失败无碍 */
+    }
     return rec;
 }
 export async function cmdAudit(argv, ctx) {

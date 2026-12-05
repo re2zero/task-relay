@@ -35,6 +35,20 @@ export function relayDir() {
 export function statePath() {
     return path.join(relayDir(), "state.json");
 }
+export function tailOfFile(pathname, maxChars) {
+    // 尾部读：只增不减的日志/runs 全文读会随时长线性变贵（0.13 看板降载的共用件）。
+    // 多读 maxChars 的字节量再取尾，容忍 UTF-8 多字节字符在首端被截半个。
+    try {
+        const size = fs.statSync(pathname).size;
+        const want = Math.max(maxChars * 2 + 4, 1024);
+        const start = Math.max(0, size - want);
+        const text = fs.readFileSync(pathname).subarray(start).toString("utf-8");
+        return text.length > maxChars ? text.slice(-maxChars) : text;
+    }
+    catch {
+        return "";
+    }
+}
 export function loadState() {
     return JSON.parse(fs.readFileSync(statePath(), "utf-8"));
 }

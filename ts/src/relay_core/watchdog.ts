@@ -316,6 +316,13 @@ export async function checkOnce(opts: {
   // 单次判定（纯确定性信号）。返回 {action, message}。
   // action ∈ overlap|noplan|notasks|done|slept|busy|idle|restart|alert|dry-run|error。
   // spawn/nowWall/nowUptime 供测试注入，生产走缺省。
+  // 0.13 自愈：每拍顺带幂等拉起看板守护（死亡后的守护在此复活，无需等 MCP 重载）。
+  // RELAY_NO_HUB=1 逃生门：测试/嵌入式场景不碰全局注册表。
+  try {
+    if (process.env.RELAY_NO_HUB !== "1") await board.hubStart();
+  } catch {
+    /* 拉起失败不阻断判定（端口被占/依赖缺失等，下拍再试） */
+  }
   const nowWall = opts.nowWall ?? Date.now() / 1000;
   const [doc, kind] = planStatus();
   if (kind === "noplan") return result("noplan", "无任务账本（plan.json），watchdog 不动作");

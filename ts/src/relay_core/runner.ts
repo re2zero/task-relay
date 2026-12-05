@@ -34,7 +34,9 @@ export const ROUND_PROMPT_DEFAULT =
   "完成一个里程碑或判断上下文将满时，立即执行交接三步（更新 PLAN.md、写 HANDOFF 交接文档、登记）。" +
   "本会话结束前必须完成交接三步。若计划已全部完成：在 .relay/PLAN.md 顶部另起一行写入退出标记" +
   "（HTML 注释内写 RELAY:EXIT，形如 <!-- RELAY:EXIT -->），并把 .relay/state.json 的 status 置为 done" +
-  "（或运行 relay.js complete）。";
+  "（或运行 relay.js complete）。" +
+  "注意：任务结算（task verify / task done）由 runner 在本会话退出后自动执行——" +
+  "不要自行运行 task verify 或 task done 声称完成，把证据留在产出与日志里即可。";
 
 // 无头开新会话贴提示词的预设（与各宿主 profile 的 headless_cmd 一致）
 export const PRESETS: Record<string, string> = {
@@ -430,7 +432,8 @@ async function runAuditRound(
     task, constitution.checklist(), audit.gitDirty(st.projectRoot()), auditRound,
   );
   const started = Date.now();
-  const exitRec = await audit.runSession(prompt, tpl, agent, timeoutSecs);
+  const auditLogRel = path.join("runs", `audit-${taskId}-${auditRound}.log`);
+  const exitRec = await audit.runSession(prompt, tpl, agent, timeoutSecs, auditLogRel);
   let [verdict, notes, verdictPath] = audit.readConclusion(taskId, auditRound);
   if (verdict === null) {
     verdict = "fail";
@@ -441,15 +444,57 @@ async function runAuditRound(
     round: roundNo, ts: st.nowIso(), agent: agent || "", task: taskId, exit: exitRec,
     secs: Math.round((Date.now() - started) / 100) / 10, kind: "audit",
     audit_round: auditRound, verdict,
+    prompt_head: plan.clip(prompt, 200),
+    out_tail: st.tailOfFile(path.join(st.relayDir(), auditLogRel), 500),
+    log: auditLogRel,
   });
   console.log(`[chain] ${taskId} 审计第 ${auditRound} 轮：${verdict.toUpperCase()}` +
     `（exit=${exitRec}，${(Math.round((Date.now() - started) / 100) / 10).toString()}s）`);
   return [verdict, notes];
 }
 
-async function settleTask(
+// --------------------------------------------------------------------------- #
+// 0.13 健康检查（假完成兜底）：会话输出命中 API 错误特征 → 验收「过」也不结算    #
+// --------------------------------------------------------------------------- #
+
+const DEFAULT_HEALTH_PATTERNS = [
+  "AI_APICallError",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "upstream request failed",
+  "provider .* unavailable",
+];
+
+export function healthVerdict(
+  logAbs: string | undefined | null, cfg: Record<string, unknown> | null,
+): { health: string | null; hits: number } {
+  // 扫本轮日志（尾 64KB）统计错误特征行数；≥5 行判 api_error。
+  // 阈值防误伤：任务自身代码/日志合法包含特征词时不至触雷。
+  if (!logAbs) return { health: null, hits: 0 };
+  const text = st.tailOfFile(logAbs, 65536);
+  if (!text.trim()) return { health: null, hits: 0 };
+  const raw = Array.isArray((cfg as any)?.health_patterns) && (cfg as any).health_patterns.length
+    ? (cfg as any).health_patterns
+    : DEFAULT_HEALTH_PATTERNS;
+  const res: RegExp[] = [];
+  for (const p of raw as string[]) {
+    try {
+      res.push(new RegExp(p));
+    } catch {
+      /* 坏正则跳过 */
+    }
+  }
+  if (!res.length) return { health: null, hits: 0 };
+  let hits = 0;
+  for (const line of text.split("\n")) {
+    if (res.some((re) => re.test(line))) hits++;
+  }
+  return { health: hits >= 5 ? "api_error" : null, hits };
+}
+
+export async function settleTask(
   taskId: string, tpl?: string | null, agent?: string | null,
-  timeoutSecs?: number, roundNo?: number,
+  timeoutSecs?: number, roundNo?: number, health?: string | null,
 ): Promise<void> {
   // 轮后结算：verify → 审计（audit.enabled 时）→ done/打回；done 尾检 cleanup+裸文件。
   // 验收命令在账本锁外执行（命令可能回调 relay.js，持锁跑子进程会自锁死）；
@@ -486,6 +531,13 @@ async function settleTask(
     if (!passed) {
       t2.status = "failed";
       return [taskId, `${t2.id} 轮后验收失败（failed）`];
+    }
+    if (health) {
+      // 验收「过」但会话输出命中 API 错误特征——疑似提供商故障假完成，作废本轮回 todo。
+      // 不置 done、不烧崩溃计数；复跑由下轮认领完成。
+      t2.status = "todo";
+      return [taskId,
+        `${t2.id} 验收虽过，但会话输出命中 API 错误特征（health=${health}）——疑似假完成，本轮作废回 todo 复跑`];
     }
     if (verdict !== null) {
       const status = audit.apply(t2, verdict, auditNotes);
@@ -542,9 +594,21 @@ export function renderAgentCmd(tpl: string, prompt: string, cwd: string): [strin
   return [cmd, { RELAY_PROMPT: prompt, RELAY_CWD: cwd }];
 }
 
+function roundLogName(taskId: string | null, roundNo: number, laneNo: number): string {
+  // 轮日志名：T3-2.log（任务-轮次）/ milestone-1.log（纯推进轮）/ -l2（多 lane）。
+  return `${taskId || "milestone"}-${roundNo}${laneNo ? `-l${laneNo}` : ""}.log`;
+}
+
 function launch(
   tpl: string, task: Record<string, any> | null, agent: string, roundNo: number, laneNo: number,
-): { child: ReturnType<typeof spawn>; prompt: string } {
+): {
+  child: ReturnType<typeof spawn>;
+  prompt: string;
+  logRel: string;
+  logAbs: string;
+  file: fs.WriteStream | null;
+  stdoutDone: Promise<void>;
+} {
   const body = process.env.RELAY_PROMPT || ROUND_PROMPT_DEFAULT;
   let taskPart = "";
   if (task) {
@@ -563,14 +627,39 @@ function launch(
   const [cmd, extraEnv] = renderAgentCmd(tpl, prompt, st.projectRoot());
   const env = { ...process.env, ...extraEnv };
   env.RELAY_NO_AUTO = "1";  // 子会话别再自行排程——链条由 runner 拥有
-  env.RELAY_HEADLESS = "1"; // 无头会话没有 ToolSearch/跨会话读取，简报按文件接力降级
+  env.RELAY_HEADLESS = "1"; // 无头会话没有 ToolSearch/跨会话读取，简报按无头能力降级
+  // 0.13 详情落盘：输出 tee 到 .relay/runs/（看板任务详情/健康检查的数据源），
+  // 同时保持直通 runner 控制台（原 inherit 视觉不变）；提示词同路径落 .prompt.md。
+  const logRel = path.join("runs", roundLogName(task?.id ?? null, roundNo, laneNo));
+  const logAbs = path.join(st.relayDir(), logRel);
+  let file: fs.WriteStream | null = null;
+  try {
+    fs.mkdirSync(path.dirname(logAbs), { recursive: true });
+    file = fs.createWriteStream(logAbs, { flags: "a" });
+    fs.writeFileSync(logAbs.replace(/\.log$/, ".prompt.md"), prompt, "utf-8");
+  } catch {
+    file = null; // 日志失败不阻断链
+  }
   const child = spawn("/bin/sh", ["-c", cmd], {
     cwd: st.projectRoot(),
     env,
     detached: process.platform !== "win32",
-    stdio: ["ignore", "inherit", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
-  return { child, prompt };
+  for (const src of [child.stdout, child.stderr]) {
+    if (!src) continue;
+    src.pipe(process.stdout);
+    if (file) src.pipe(file, { end: false });
+  }
+  // stdout 'end' = 子进程输出已全部流过 pipe（waitProc 的 'exit' 早于它）——
+  // 结算前等它，保证 tee 文件完整（详情落盘/健康检查读到的是全量输出）。
+  const stdoutDone: Promise<void> = child.stdout
+    ? new Promise((r) => {
+        child.stdout!.once("end", r);
+        child.stdout!.once("close", r);
+      })
+    : Promise.resolve();
+  return { child, prompt, logRel, logAbs, file, stdoutDone };
 }
 
 export async function cmdRun(argv: string[], ctx?: Record<string, any> | null): Promise<number> {
@@ -624,16 +713,25 @@ export async function cmdRun(argv: string[], ctx?: Record<string, any> | null): 
         return EXIT_DONE;
       }
 
-      interface ProcItem { child: ReturnType<typeof spawn>; task: Record<string, any> | null; exit: ExitRec | null }
+      interface ProcItem {
+        child: ReturnType<typeof spawn>;
+        task: Record<string, any> | null;
+        exit: ExitRec | null;
+        prompt?: string;
+        logRel?: string;
+        logAbs?: string;
+        file?: fs.WriteStream | null;
+        stdoutDone?: Promise<void>;
+      }
       const procs: ProcItem[] = [];
       for (let k = 0; k < picked.length; k++) {
-        const { child } = launch(tpl, picked[k], agent, i, multi ? k + 1 : 0);
-        procs.push({ child, task: picked[k], exit: null });
+        const h = launch(tpl, picked[k], agent, i, multi ? k + 1 : 0);
+        procs.push({ child: h.child, task: picked[k], exit: null, prompt: h.prompt, logRel: h.logRel, logAbs: h.logAbs, file: h.file, stdoutDone: h.stdoutDone });
       }
       if (!picked.length) {
         // 无账本/无可认领任务：单会话纯里程碑推进轮
-        const { child } = launch(tpl, null, agent, i, 0);
-        procs.push({ child, task: null, exit: null });
+        const h = launch(tpl, null, agent, i, 0);
+        procs.push({ child: h.child, task: null, exit: null, prompt: h.prompt, logRel: h.logRel, logAbs: h.logAbs, file: h.file, stdoutDone: h.stdoutDone });
       }
       const label = procs.filter((it) => it.task)
         .map((it) => `${it.task!.id} ${it.task!.title}`).join("；") || "（无任务，里程碑推进）";
@@ -644,19 +742,38 @@ export async function cmdRun(argv: string[], ctx?: Record<string, any> | null): 
       for (const item of procs) {
         item.exit = await waitProc(item.child, timeout * 1000, roundIdleTimeout(cfg) * 1000);
         if (item.exit.crash) crashed += 1;
+        // stdout 'end' 早于/伴随 exit，但 pipe→file 的落盘可能滞后——封顶 2s 等 flush，
+        // 保证 tee 文件完整再结算（读 out_tail/健康检查依赖全量输出）。
+        if (item.stdoutDone) {
+          await Promise.race([
+            item.stdoutDone,
+            new Promise((r) => setTimeout(r, 2000)),
+          ]);
+        }
+        // 子会话已退，关本轮日志文件流（tee 目标；pipe 端 end:false 手动收尾）
+        try {
+          item.file?.end();
+        } catch {
+          /* 关流失败无碍 */
+        }
       }
       for (const item of procs) {
         const task = item.task;
+        const { health } = healthVerdict(item.logAbs, cfg);
         appendRun({
           round: i, ts: st.nowIso(), agent,
           task: task ? task.id : null, exit: item.exit!.rec,
           secs: Math.round((Date.now() - t0) / 100) / 10,
+          ...(item.prompt ? { prompt_head: plan.clip(item.prompt, 200) } : {}),
+          ...(item.logAbs ? { out_tail: st.tailOfFile(item.logAbs, 500) } : {}),
+          ...(item.logRel ? { log: item.logRel } : {}),
+          ...(health ? { health } : {}),
         });
         if (!task) continue;
         if (item.exit!.crash) {
           crashTask(task.id, item.exit!.rec);
         } else {
-          await settleTask(task.id, tpl, agent, timeout, i);
+          await settleTask(task.id, tpl, agent, timeout, i, health);
         }
       }
       try {

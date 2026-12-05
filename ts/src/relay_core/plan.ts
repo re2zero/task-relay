@@ -305,6 +305,19 @@ export function dedupe(seq?: string[] | null): string[] {
   return out;
 }
 
+export function resetTask(t: Task): void {
+  // 0.13 一条龙重开：failed/blocked 的任务此前被 attempts/audit.rounds/crash_count
+  // 多层残留架空（重开即再 blocked、失去自动重试资格）——reset 全清，一条命令可再战。
+  t.status = "todo";
+  t.attempts = 0;
+  t.crash_count = 0;
+  t.audit = { status: "none", notes: "", rounds: 0 };
+  t.claimed_by = null;
+  t.claimed_at = null;
+  t.result = null;
+  t.updated = st.nowIso();
+}
+
 export function addTask(
   doc: Doc,
   title: string,

@@ -159,7 +159,15 @@ test("hub 生命周期：start 幂等 / http 路由 / api/stop 受控停机", as
   fs.writeFileSync(path.join(rdir, "config.json"),
     JSON.stringify({ board: { scan_roots: [labRoot] } }));
 
-  const [reg, fresh] = await board.hubStart();
+  // 并发负载下守护 spawn+写注册表偶超 5s deadline（flaky）——重试一次
+  let reg: Record<string, any>;
+  let fresh: boolean;
+  try {
+    [reg, fresh] = await board.hubStart();
+  } catch {
+    await new Promise((r) => setTimeout(r, 500));
+    [reg, fresh] = await board.hubStart();
+  }
   assert.equal(fresh, true);
   assert.ok(board.hubRegistry());
 

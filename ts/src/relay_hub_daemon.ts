@@ -40,6 +40,14 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => {
     srv.close();
   });
+  // 0.13 加固：守护绝不做单点死——漏网异常记 stderr 不退场（退场=看板静默冻结，
+  // 只能等下一次 MCP 加载才复活）。HTTP 连接级错误已在 makeServer 逐请求兜底。
+  process.on("uncaughtException", (err) => {
+    console.error("[hub-daemon] 未捕获异常（继续服务）:", err?.message || err);
+  });
+  process.on("unhandledRejection", (reason) => {
+    console.error("[hub-daemon] 未处理的 Promise 拒绝（继续服务）:", reason);
+  });
   srv.listen(port, "127.0.0.1");
 }
 

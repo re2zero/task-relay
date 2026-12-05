@@ -6,6 +6,7 @@ import path from "node:path";
 import * as runner from "../src/relay_core/runner.js";
 import * as plan from "../src/relay_core/plan.js";
 import * as st from "../src/relay_core/state.js";
+import * as cli from "../src/relay_core/cli.js";
 import { setupProject, writeRelayFile, readRelayFile, cleanupEnv } from "./helpers.js";
 
 beforeEach(() => {
@@ -96,6 +97,23 @@ test("cmdRun：mock agent 全轮闭环（verify 过 → done → EXIT_DONE）", 
   assert.ok(!fs.existsSync(path.join(st.relayDir(), "chain.lock")));
 });
 
+test("cmdRun：0.13 详情落盘（runs/T#-N.log + runs.jsonl 扩展 prompt_head/out_tail/log）", async () => {
+  seedPlan([{ title: "落盘任务", verify: "true" }]);
+  // 假 agent 往 stdout 写标记行，验证 tee 落盘
+  process.env.RELAY_AGENT_CMD = 'sh -c "echo relay-log-marker; true"';
+  const rc = await runner.cmdRun(["--max", "4"], null);
+  assert.equal(rc, runner.EXIT_DONE);
+  const logPath = path.join(st.relayDir(), "runs", "T1-1.log");
+  assert.ok(fs.existsSync(logPath), "轮日志文件应落盘");
+  assert.ok(fs.readFileSync(logPath, "utf-8").includes("relay-log-marker"), "stdout 应 tee 进日志");
+  const runs = readRelayFile("runs.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+  const rec = runs.find((r) => r.task === "T1" && !r.kind);
+  assert.ok(rec, "实施轮记录存在");
+  assert.equal(rec.log, path.join("runs", "T1-1.log"));
+  assert.ok(String(rec.prompt_head).includes("[relay 第1轮]"), "prompt_head 落前 200 字");
+  assert.ok(String(rec.out_tail).includes("relay-log-marker"), "out_tail 落日志尾部");
+});
+
 test("cmdRun：验收失败 → failed（不再认领，--max 1 退 EXIT_MAX_ROUNDS）", async () => {
   seedPlan([{ title: "坏任务", verify: "false" }]);
   process.env.RELAY_AGENT_CMD = "true";
@@ -171,4 +189,83 @@ test("waitProc 总时长安全网仍生效（timeout 记录）", async () => {
   });
   const { rec } = await waitProc(child, 500, 0, 100);
   assert.equal(rec, "timeout");
+});
+
+// --------------------------------------------------------------------------- #
+// 0.13 T9：健康检查（假完成兜底）                                               #
+// --------------------------------------------------------------------------- #
+
+test("healthVerdict：特征行计数与阈值/自定义 patterns/坏正则", () => {
+  const log = path.join(st.relayDir(), "runs", "h.log");
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  fs.writeFileSync(log, Array.from({ length: 6 }, () => "boom AI_APICallError: upstream 500").join("\n"), "utf-8");
+  const v = runner.healthVerdict(log, {});
+  assert.equal(v.health, "api_error");
+  assert.equal(v.hits, 6);
+  // 3 行不过阈值
+  fs.writeFileSync(log, Array.from({ length: 3 }, () => "x ECONNRESET y").join("\n"), "utf-8");
+  assert.equal(runner.healthVerdict(log, {}).health, null);
+  // 自定义 patterns + 坏正则跳过
+  fs.writeFileSync(log, Array.from({ length: 5 }, () => "custom-flake").join("\n"), "utf-8");
+  const v2 = runner.healthVerdict(log, { health_patterns: ["custom-flake", "([bad"] });
+  assert.equal(v2.health, "api_error");
+  // 缺日志 → null
+  assert.deepEqual(runner.healthVerdict(null, {}), { health: null, hits: 0 });
+});
+
+test("settleTask：验收过但健康命中 → 作废回 todo 不置 done", async () => {
+  const doc = plan.newPlanDoc("T9 演练");
+  plan.addTask(doc, "假完成任务", null, "true"); // verify 恒过
+  plan.savePlan(doc);
+  const d1 = plan.loadPlan()!;
+  const t = plan.findTask(d1, "T1")!;
+  t.status = "doing"; t.claimed_by = "runner"; t.claimed_at = st.nowIso();
+  plan.savePlan(d1);
+  // 造本轮日志：5+ 行 API 错误
+  const logAbs = path.join(st.relayDir(), "runs", "T1-1.log");
+  fs.mkdirSync(path.dirname(logAbs), { recursive: true });
+  fs.writeFileSync(logAbs, Array.from({ length: 6 }, () => "AI_APICallError at provider").join("\n"), "utf-8");
+  await runner.settleTask("T1", null, "zcode", 600, 1, "api_error");
+  const t2 = plan.findTask(plan.loadPlan()!, "T1")!;
+  assert.equal(t2.status, "todo", "健康命中不得置 done");
+  assert.equal(t2.attempts, 1);
+});
+
+test("settleTask：健康干净 → 正常置 done（对照）", async () => {
+  const doc = plan.newPlanDoc("T9b 演练");
+  plan.addTask(doc, "正常任务", null, "true");
+  plan.savePlan(doc);
+  const d1 = plan.loadPlan()!;
+  const t = plan.findTask(d1, "T1")!;
+  t.status = "doing"; t.claimed_by = "runner"; t.claimed_at = st.nowIso();
+  plan.savePlan(d1);
+  await runner.settleTask("T1", null, "zcode", 600, 1, null);
+  assert.equal(plan.findTask(plan.loadPlan()!, "T1")!.status, "done");
+});
+
+test("自报 done：审计开启时置 pending 不静默放行", async () => {
+  const doc = plan.newPlanDoc("T9c 演练");
+  plan.addTask(doc, "自报任务", null, "true");
+  plan.savePlan(doc);
+  const d1 = plan.loadPlan()!;
+  const t = plan.findTask(d1, "T1")!;
+  t.status = "doing"; t.claimed_by = "me"; t.claimed_at = st.nowIso();
+  plan.savePlan(d1);
+  writeRelayFile("config.json", JSON.stringify({ audit: { enabled: true, max_rounds: 2 } }));
+  await cli.cmdTask(["done", "T1"], null);
+  const t2 = plan.findTask(plan.loadPlan()!, "T1")!;
+  assert.equal(t2.status, "done");
+  assert.equal((t2.audit as any).status, "pending");
+  // 审计关闭（缺省）：照旧放行不置 pending（覆盖掉前半段留下的 config）
+  writeRelayFile("config.json", "{}");
+  const doc2 = plan.newPlanDoc("T9d 演练");
+  plan.addTask(doc2, "自报任务二", null, "true");
+  plan.savePlan(doc2);
+  const d3 = plan.loadPlan()!;
+  const t3 = plan.findTask(d3, "T1")!;
+  t3.status = "doing"; t3.claimed_by = "me"; t3.claimed_at = st.nowIso();
+  plan.savePlan(d3);
+  await cli.cmdTask(["done", "T1"], null);
+  const t4 = plan.findTask(plan.loadPlan()!, "T1")!;
+  assert.equal((t4.audit as any).status, "none");
 });

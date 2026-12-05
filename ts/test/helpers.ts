@@ -10,6 +10,7 @@ export function setupProject(stateExtra: Record<string, unknown> = {}): string {
   delete process.env.RELAY_HEADLESS;
   delete process.env.RELAY_NO_AUTO;
   delete process.env.RELAY_WRITE_GUARD;
+  process.env.RELAY_NO_HUB = "1"; // 0.13：测试不拉起真看板守护（checkOnce 自愈逃生门）
   const relayDir = path.join(tmp, ".relay");
   fs.mkdirSync(relayDir, { recursive: true });
   const state: Record<string, unknown> = {

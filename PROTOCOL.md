@@ -26,11 +26,11 @@
 | `state.json` | 账本 | 机读会话账本：会话编号/session_id/交接文档路径/状态；`strict_stop`、`current_milestone`、自动接力开关、注入节流记忆、`last_wakeup`（哪条通道响应了自动接力，可审计） |
 | `journal/HANDOFF-NNN.md` | 协议 | 每会话一篇的链式交接文档，编号递增，最新为准 |
 | `runs.jsonl` | 执行 | 无人值守执行器逐轮日志（轮次/任务/退出码/耗时；审计轮带 `kind:"audit"` 与结论） |
-| `config.json` | 配置 | 项目级可调项（人维护，缺失/损坏按空配置）：`runner.round_timeout_secs/round_idle_timeout_secs/backoff_secs`、`watchdog.heartbeat_stale_secs/sleep_skip_secs/check_interval_secs/launch_args/service_path`、`audit.enabled/max_rounds`、`guard.extra_rules/exempt/tools`、`board.scan_roots/scan_depth` |
+| `config.json` | 配置 | 项目级可调项（人维护，缺失/损坏按空配置）：`runner.round_timeout_secs/round_idle_timeout_secs/backoff_secs/agent_cmd/health_patterns`、`watchdog.heartbeat_stale_secs/sleep_skip_secs/check_interval_secs/launch_args/service_path`、`audit.enabled/max_rounds`、`relay.next_task_mode`、`guard.extra_rules/exempt/tools`、`board.scan_roots/scan_depth` |
 | `heartbeat` | 执行 | L2 判据：runner 每轮与交互钩子 touch mtime；超龄且链锁空闲即视为链死 |
 | `chain.lock` | 执行 | 链锁：同一项目同时只允许一条 runner 链 |
 | `ALERT.md` | 告警 | 连续重启仍无进展时由 watchdog 写入；人工修复后 `watchdog reset` 清除 |
-| `board.md` / `board.html` / `board.json` | 投影 | 只读看板（任务/门禁/轮次/审计/告警），脚本侧自动刷新，模型永不手改 |
+| `board.md` / `board.html` / `board.json` | 投影 | 只读看板（任务/门禁/轮次/审计/告警），脚本侧自动刷新，模型永不手改。Hub HTTP 白名单（127.0.0.1）：`/board.html`、`/hub.json`、`/board.json?p=`、`GET /api/models`、`POST /api/model/select`（无头模型切换，写全局 defaultModelSelection，自动备份）、`GET /api/task/<id>`（任务详情：提示词/日志尾/轮次线）、`GET /api/journal`、`POST /api/task/<id>/reset`（一键重开）、`POST /api/chain/reset`（清障重启，锁新鲜拒绝）、`POST /api/stop`、`POST /api/unregister` |
 | `audit/<T#>-N.md` | 审计 | 审计轮结论，首行 `PASS`/`FAIL`（手动 `relay.js audit T#` 可重审） |
 | `spec/<name>/` | 变更包 | proposal/design/tasks 三件套（`new` 创建）；`archive/` 归档已完成计划 |
 
@@ -120,7 +120,7 @@
 | 无头链 | 无人值守执行闭环：认领→执行→验收→熔断 | 仅手动逐会话 |
 | 权限策略闸 | `PreToolUse`/`PermissionRequest` → `hook pre-tool|permission`，命中不可逆操作确定性 deny | 靠宿主权限模式 |
 | L2 监护人 | 宿主无关：systemd user timer / cron 周期跑 `watchdog check`，链死自动拉起 | 人工重跑 `run` |
-| MCP 工具面（仅 ZCode 插件） | 11 个 relay_* 结构化工具（status/next_task/new/approve/task_add/task_claim/task_verify/task_set/note/handoff/digest），壳出 relay.js；工具被调即自报注册到看板 | Bash 直调 relay.js |
+| MCP 工具面（仅 ZCode 插件） | 13 个 relay_* 结构化工具（status/next_task[+mode]/new/approve/task_add/task_claim/task_verify/task_set/task_reset/chain_reset/note/handoff/digest），壳出 relay.js；工具被调即自报注册到看板并幂等拉起看板守护 | Bash 直调 relay.js |
 
 **开新会话贴接力提示词的能力（`schedule_mode`）是适配器能力表的一等字段**：
 

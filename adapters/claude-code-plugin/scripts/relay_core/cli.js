@@ -4,8 +4,11 @@
 // stderr 打消息、退出码 1（库代码禁止 process.exit，测试进程会被带走）。
 import fs from "node:fs";
 import path from "node:path";
+import * as audit from "./audit.js";
 import * as board from "./board.js";
 import * as brief from "./brief.js";
+import * as diagnostics from "./diagnostics.js";
+import * as guard from "./guard.js";
 import * as findings from "./findings.js";
 import * as plan from "./plan.js";
 import * as spec from "./spec.js";
@@ -15,9 +18,10 @@ import { pyBool } from "./pyjson.js";
 import * as watchdog from "./watchdog.js";
 export class UsageError extends Error {
 }
-export const TASK_USAGE = "用法：task <add|list|lint|done|blocked|todo|claim|verify> …\n" +
+export const TASK_USAGE = "用法：task <add|list|lint|done|blocked|todo|reset|claim|verify> …\n" +
     '  add "标题" [--m M2] [--verify "命令"] [--depends T1,T2] [--deliver 路径,...] [--cleanup "命令"]\n' +
-    "  lint  规划期静态检查：依赖环/未知依赖/无验收/交付路径交集/粒度";
+    "  lint  规划期静态检查：依赖环/未知依赖/无验收/交付路径交集/粒度\n" +
+    "  reset T#  一条龙重开：回 todo 并清零 attempts/审计轮次/崩溃计数/租约/验收结果（失败任务再战用）";
 function hintOf(ctx) {
     return ctx?.hint || "relay.js";
 }
@@ -440,7 +444,7 @@ export function cmdTask(argv, ctx) {
     const { pos } = parseFlags(rest);
     if (!pos.length)
         throw new UsageError(`用法：task ${sub} <T#>`);
-    if (!["done", "blocked", "todo", "claim", "verify"].includes(sub)) {
+    if (!["done", "blocked", "todo", "reset", "claim", "verify"].includes(sub)) {
         throw new UsageError(TASK_USAGE);
     }
     const key = pos[0];
@@ -489,6 +493,10 @@ export function cmdTask(argv, ctx) {
                 if (result !== null && result !== undefined)
                     t2.result = result;
                 if (passed) {
+                    // 0.13 审计门：同自报 done——审计开启时置 pending（不静默放行）
+                    if (audit.enabled() && (t2.audit || {}).status !== "pass") {
+                        t2.audit = { ...(t2.audit || {}), status: "pending" };
+                    }
                     maybeMilestoneDone(doc2, t2);
                     spec.noteTasksSettled(doc2);
                 }
@@ -514,6 +522,11 @@ export function cmdTask(argv, ctx) {
                 t.status = "done";
                 t.claimed_by = null;
                 t.claimed_at = null;
+                // 0.13 审计门：审计开启时自报 done 不再静默绕过——置审计 pending，
+                // 看板徽章可见、complete 收尾前可要求补审（runner 结算路径本就过审计轮）。
+                if (audit.enabled() && (t.audit || {}).status !== "pass") {
+                    t.audit = { ...(t.audit || {}), status: "pending" };
+                }
                 maybeMilestoneDone(doc, t);
                 spec.noteTasksSettled(doc);
                 plan.savePlan(doc);
@@ -528,9 +541,21 @@ export function cmdTask(argv, ctx) {
                 plan.renderPlanMd(doc, state);
             }
             else if (sub === "todo") {
+                // 轻量重开：状态回 todo 之外，把「重开即再 blocked」的残留一并清
+                //（attempts/审计轮次不清，重开就失去自动重试资格、审计轮立即再 blocked）
                 t.status = "todo";
+                t.attempts = 0;
+                t.crash_count = 0;
+                t.audit = { status: "none", notes: "", rounds: 0 };
                 t.claimed_by = null;
                 t.claimed_at = null;
+                t.result = null;
+                t.updated = st.nowIso();
+                plan.savePlan(doc);
+                plan.renderPlanMd(doc, state);
+            }
+            else if (sub === "reset") {
+                plan.resetTask(t);
                 plan.savePlan(doc);
                 plan.renderPlanMd(doc, state);
             }
@@ -544,15 +569,33 @@ export function cmdTask(argv, ctx) {
             console.log(`${t.id} 已标记受阻${reason ? "：" + reason : ""}`);
         }
         else if (sub === "todo") {
-            console.log(`${t.id} 已重开为 todo`);
+            console.log(`${t.id} 已重开为 todo（attempts/审计轮次/崩溃计数已清零）`);
+        }
+        else if (sub === "reset") {
+            console.log(`${t.id} 已重置为 todo：attempts/审计轮次/崩溃计数/租约/验收结果全清，可重新认领。`);
         }
     })();
 }
 export function cmdNextTask(argv, ctx) {
     const state = st.loadState();
     const hint = hintOf(ctx);
+    // 0.13 执行通道钉死：缺省读 config relay.next_task_mode（默认 headless）——
+    // MCP 领任务即转无头链，不再把「领取并直接开工」的指令交给当前会话；
+    // 小修就地干显式 --mode local（返回现行领取文案）。
     return (async () => {
+        let mode = nextTaskMode(guard.loadConfig());
+        for (let i = 0; i < argv.length; i++) {
+            if (argv[i] === "--mode") {
+                const v = argv[i + 1];
+                if (v !== "headless" && v !== "local") {
+                    throw new UsageError('用法：next-task [--mode headless|local]');
+                }
+                mode = v;
+                i++;
+            }
+        }
         let lines = [];
+        let headlessResult = null;
         await st.planLock(async () => {
             const doc = plan.loadPlan();
             if (!doc || !doc.tasks) {
@@ -574,35 +617,146 @@ export function cmdNextTask(argv, ctx) {
                     console.log("全部任务已完成：核对验收后运行 relay.js complete 收尾。");
                 }
                 else {
-                    console.log("暂无可执行任务（依赖未满足或租约占用中）。受阻：" + blocked.join("；"));
+                    const reopen = blocked
+                        .filter((b) => b.includes("failed"))
+                        .map((b) => `node ${hint} task reset ${b.slice(0, b.indexOf("（"))}`);
+                    console.log("暂无可执行任务（依赖未满足或租约占用中）。受阻：" + blocked.join("；") +
+                        (reopen.length ? `。重开：${reopen.join("；")}（清零 attempts/审计轮次后可再战）` : ""));
                 }
                 plan.savePlan(doc);
                 return;
             }
-            lines = [
-                `【接力·下一任务】${t.id} ${t.title}（里程碑 ${t.milestone || "-"}，${t.status}）`,
-            ];
-            const deps = t.depends || [];
-            if (deps.length)
-                lines.push("依赖已就绪：" + deps.join("、"));
-            const v = t.verify || {};
-            lines.push("验收：" +
-                (v.type === "shell" && v.cmd ? v.cmd : "手动（完成后附证据再 task done）"));
-            const focus = plan.planFocusItems()["下一步精确动作"] || "";
-            if (focus && !focus.includes("<")) {
-                lines.push(`PLAN 下一步精确动作：${focus}`);
+            const buildLocal = () => {
+                const ls = [
+                    `【接力·下一任务】${t.id} ${t.title}（里程碑 ${t.milestone || "-"}，${t.status}）`,
+                ];
+                const deps = t.depends || [];
+                if (deps.length)
+                    ls.push("依赖已就绪：" + deps.join("、"));
+                const v = t.verify || {};
+                ls.push("验收：" +
+                    (v.type === "shell" && v.cmd ? v.cmd : "手动（完成后附证据再 task done）"));
+                const focus = plan.planFocusItems()["下一步精确动作"] || "";
+                if (focus && !focus.includes("<")) {
+                    ls.push(`PLAN 下一步精确动作：${focus}`);
+                }
+                ls.push(`领取：node ${hint} task claim ${t.id}；完成即 task verify ${t.id}（手动验收 task done ${t.id}）。`);
+                return ls;
+            };
+            if (mode === "headless") {
+                // 0.13 执行通道钉死：任务保持 todo（认领权归 runner），本会话不实施。
+                let launched = null;
+                let busy = false;
+                if (watchdog.chainBusy()) {
+                    busy = true;
+                }
+                else if (process.env.RELAY_NO_SPAWN !== "1" && process.env.RELAY_HEADLESS !== "1") {
+                    try {
+                        launched = watchdog.spawnChain(["run", "--max", "8"], "chain.log");
+                    }
+                    catch {
+                        launched = null;
+                    }
+                }
+                if (launched !== null || busy) {
+                    await st.updateState((cur) => {
+                        cur.last_wakeup = launched !== null
+                            ? { at: st.nowIso(), via: "next-task-chain", pid: launched }
+                            : { at: st.nowIso(), via: "already-running" };
+                        return cur;
+                    });
+                    try {
+                        board.refresh();
+                    }
+                    catch {
+                        /* 看板失败不阻断 */
+                    }
+                    headlessResult = launched !== null
+                        ? `【接力·已转无头链】下一任务 ${t.id} ${t.title} 已交由无人值守链执行` +
+                            `（pid=${launched}，上限 8 轮，日志 .relay/chain.log）。` +
+                            "当前会话不要实施该任务：看进度看看板 board.html，链会逐轮认领推进；" +
+                            "需在本会话就地实施请用 relay_next_task(mode=\"local\")。"
+                        : "【接力·链已在跑】下一任务 " + t.id + " 将由运行中的无头链认领执行；" +
+                            "当前会话不要实施该任务，以免与链冲突。";
+                }
+                else {
+                    lines = buildLocal();
+                    lines.push("（无头链未能拉起：受限环境回退本地指引——确需转链请检查 RELAY_NO_SPAWN/RELAY_HEADLESS）");
+                }
             }
-            lines.push(`领取：node ${hint} task claim ${t.id}；完成即 task verify ${t.id}（手动验收 task done ${t.id}）。`);
+            else {
+                lines = buildLocal();
+            }
             plan.savePlan(doc);
         });
-        if (lines.length)
-            console.log(lines.join("\n"));
+        const out = mode === "headless"
+            ? (headlessResult ?? (lines.length ? lines.join("\n") : null))
+            : lines.length
+                ? lines.join("\n")
+                : null;
+        if (out)
+            console.log(out);
     })();
 }
 export function cmdVerify(argv, ctx) {
     if (!argv.length)
         throw new UsageError("用法：verify T1");
     return cmdTask(["verify", ...argv], ctx);
+}
+// --------------------------------------------------------------------------- #
+// chain reset（0.13 清障重启：熔断后一条命令恢复，不再手改 plan.json）          #
+// --------------------------------------------------------------------------- #
+export function cmdChain(argv, ctx) {
+    const sub = argv[0] || "";
+    if (sub === "reset")
+        return cmdChainReset(argv.slice(1), ctx);
+    throw new UsageError('用法：chain <reset>（清障重启：预算/ALERT/残锁全清，之后可重新 run）');
+}
+export async function cmdChainReset(_argv, _ctx) {
+    // 预算熔断/无进展熔断/watchdog ALERT 之后 run 启动即退——全手动清理清单（8 项里
+    // 曾有 2 项只能手改 plan.json）收拢为一条命令。
+    if (watchdog.chainBusy()) {
+        console.log("链正在运行（chain.lock 被占）：先等链停或 relay.js watchdog 层处置，再 chain reset。");
+        return;
+    }
+    const removed = [];
+    for (const name of ["ALERT.md", "watchdog.json", "chain.lock", "chain.log"]) {
+        const p = path.join(st.relayDir(), name);
+        try {
+            fs.unlinkSync(p);
+            removed.push(name);
+        }
+        catch {
+            /* 本就没有 */
+        }
+    }
+    let usedRounds = 0;
+    await st.planLock(async () => {
+        const doc = plan.loadPlan();
+        if (!doc)
+            return;
+        doc.budget = doc.budget || {};
+        doc.budget.used_rounds = 0;
+        doc.budget.used_restarts = 0;
+        usedRounds = Number.parseInt(String(doc.budget.used_rounds ?? 0), 10) || 0;
+        plan.savePlan(doc);
+    });
+    try {
+        fs.unlinkSync(path.join(st.relayDir(), "heartbeat"));
+        removed.push("heartbeat（重置）");
+    }
+    catch {
+        /* 本就没有 */
+    }
+    await watchdog.cmdReset([], null); // watchdog 采样/日志重置（幂等）
+    try {
+        board.refresh();
+    }
+    catch {
+        /* 看板失败不阻断 */
+    }
+    console.log(`链已清障：used_rounds=${usedRounds}（清零）、used_restarts=0，` +
+        `删除 ${removed.length ? removed.join(", ") : "（无文件）"}。可重新 relay.js run。`);
 }
 // --------------------------------------------------------------------------- #
 // phase（有账本时是 task 的兼容别名）                                          #
@@ -895,4 +1049,35 @@ export function cmdMigrate(_argv, _ctx) {
 // --------------------------------------------------------------------------- #
 export function cmdWatchdog(argv, ctx) {
     return watchdog.cmdWatchdog(argv, ctx);
+}
+export function nextTaskMode(cfg) {
+    // 0.13 起缺省 headless：MCP 领任务即转无头链；小修就地干用 local。
+    const relay = cfg?.relay;
+    const v = relay && typeof relay === "object" ? relay.next_task_mode : undefined;
+    return v === "local" ? "local" : "headless";
+}
+function segOf(cfg, name) {
+    const seg = cfg[name];
+    return seg && typeof seg === "object" && !Array.isArray(seg)
+        ? seg
+        : {};
+}
+export function cmdDoctor(_argv, _ctx) {
+    // 配置生效值一览 + 模型链路诊断：一眼看出「配了什么、生效没有」。
+    const cfg = guard.loadConfig();
+    const lines = [];
+    lines.push(`项目根：${st.projectRoot()}`);
+    const runner = segOf(cfg, "runner");
+    lines.push(`runner：round_timeout=${runner.round_timeout_secs ?? 7200}s idle_timeout=${runner.round_idle_timeout_secs ?? 900}s backoff=${JSON.stringify(runner.backoff_secs ?? [30, 120, 300])} agent_cmd=${runner.agent_cmd ? "（自定义）" : "（预设）"}`);
+    const audit = segOf(cfg, "audit");
+    lines.push(`audit：enabled=${audit.enabled === true ? "开" : "关（缺省）"} max_rounds=${audit.max_rounds ?? 2}`);
+    const wd = segOf(cfg, "watchdog");
+    lines.push(`watchdog：heartbeat_stale=${wd.heartbeat_stale_secs ?? 600}s check_interval=${wd.check_interval_secs ?? 300}s`);
+    const bd = segOf(cfg, "board");
+    lines.push(`board：scan_roots=${JSON.stringify(bd.scan_roots ?? ["~/projects"])} scan_depth=${bd.scan_depth ?? 3}`);
+    lines.push(`relay：next_task_mode=${nextTaskMode(cfg)}（headless=MCP 领任务转无头链）`);
+    lines.push("");
+    for (const l of diagnostics.renderModelDiag(diagnostics.modelDiagnostics()))
+        lines.push(l);
+    console.log(lines.join("\n"));
 }

@@ -228,9 +228,66 @@ function shell() {
       </span>
     </div>
     <div class="nav" id="nav"></div>
+    <div class="panel" id="modelPanel" style="margin:12px;display:none">
+      <div class="label" style="margin-bottom:6px">无头模型（CLI 默认）</div>
+      <select id="modelSel" style="width:100%;font:12px/1.4 sans-serif"></select>
+      <button class="tbtn" style="margin-top:6px;width:100%" onclick="switchModel()">切换无头默认模型</button>
+      <div id="modelMsg" style="font:11px/1.5 sans-serif;opacity:.75;margin-top:4px"></div>
+    </div>
   </aside><main id="main"></main>\`;
   syncThemeIcons();
   renderNav();
+  loadModels();
+}
+/* 0.13 模型面板：读全局 defaultModelSelection + 可用清单，一键切换（写前自动备份） */
+async function loadModels() {
+  const panel = document.getElementById("modelPanel");
+  if (!panel || MODE !== "hub") return;
+  panel.style.display = "block";
+  let d;
+  try {
+    const r = await fetch("api/models", {cache: "no-store"});
+    d = await r.json();
+  } catch (e) { panel.style.display = "none"; return; }
+  const sel = document.getElementById("modelSel");
+  const msg = document.getElementById("modelMsg");
+  if (!sel || !d || !d.models) return;
+  sel.innerHTML = "";
+  const enabled = d.models.filter(m => m.enabled);
+  for (const m of enabled) {
+    const opt = document.createElement("option");
+    opt.value = m.providerId + "/" + m.modelId;
+    opt.textContent = m.providerId + "/" + m.modelId;
+    sel.appendChild(opt);
+  }
+  if (d.selection) {
+    const cur = d.selection.providerId + "/" + d.selection.modelId;
+    const hit = enabled.find(m => m.providerId + "/" + m.modelId === cur);
+    if (hit) sel.value = cur;
+    else if (msg) msg.textContent = "当前默认 " + cur + " 不在可用清单（坏值回落中）";
+  }
+  if (d.warnings && d.warnings.length && msg && !msg.textContent) {
+    msg.textContent = d.warnings[0];
+  }
+}
+async function switchModel() {
+  const sel = document.getElementById("modelSel");
+  const msg = document.getElementById("modelMsg");
+  if (!sel || !sel.value) return;
+  const [providerId, ...rest] = sel.value.split("/");
+  const modelId = rest.join("/");
+  if (msg) msg.textContent = "切换中…";
+  try {
+    const r = await fetch("api/model/select", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({providerId, modelId}),
+    });
+    const d = await r.json();
+    if (msg) msg.textContent = d.ok ? "已切换（原配置已自动备份）" : "失败：" + (d.error || r.status);
+  } catch (e) {
+    if (msg) msg.textContent = "请求失败：" + e;
+  }
 }
 function setTheme(t) {
   localStorage.setItem(THEME_KEY, t);
@@ -299,6 +356,7 @@ function renderOverview(projects) {
         <span>\${esc(p.done ?? 0)}/\${esc(p.total ?? 0)}</span></div>
       <div class="row"><span class="hb \${hbCls(p)}">心跳 \${ageStr(p.heartbeat_age)} 前</span>
         <span>\${esc(p.percent ?? 0)}%</span></div>
+      <div class="row"><button class="tbtn" style="font-size:11px" onclick="event.stopPropagation();chainReset('\${esc(p.name)}')">↺ 清障重启链</button></div>
     </div>\`).join("") ||
     '<div class="panel">（未发现带 .relay 的项目——可用 board.scan_roots 配置扫描根）</div>';
   document.getElementById("main").innerHTML = \`
@@ -343,11 +401,11 @@ function drawer(id) {
   const a = t.audit || {};
   const v = t.verify || {};
   const mask = document.createElement("div");
-  mask.className = "mask"; mask.onclick = () => { mask.remove(); dr.remove(); };
+  mask.className = "mask"; mask.onclick = () => { DR_OPEN = null; mask.remove(); dr.remove(); };
   const dr = document.createElement("div");
   dr.className = "drawer";
   dr.innerHTML = \`
-    <button class="close" onclick="this.parentElement.remove();document.querySelector('.mask').remove()">✕</button>
+    <button class="close" onclick="DR_OPEN=null;this.parentElement.remove();document.querySelector('.mask').remove()">✕</button>
     <h2>\${esc(t.id)} \${esc(t.title)}</h2>
     <span class="st st-\${esc(t.status)}">\${esc(t.status)}</span>
     <div class="kv">
@@ -357,11 +415,100 @@ function drawer(id) {
       <b>交付路径</b><span>\${esc((t.deliver || []).join(", ") || "-")}</span>
       <b>清理命令</b><code>\${esc(t.cleanup || "-")}</code>
       <b>认领</b><span>\${esc(t.claimed_by || "-")}（尝试 \${esc(t.attempts ?? 0)}，崩溃 \${esc(t.crash_count ?? 0)}）</span>
-      <b>审计</b><span>\${esc(a.status || "-")}\${a.notes ? \`：<br>\${esc(a.notes)}\` : ""}</span>
+      <b>审计</b><span>\${esc(a.status || "-")}\${a.status === "pending" ? ' <span class="badge bad">未审计（自报 done）</span>' : ""}\${a.notes ? \`：<br>\${esc(a.notes)}\` : ""}</span>
       <b>结果</b><span>\${esc(t.result || "-")}</span>
       <b>更新</b><span>\${esc(t.updated || "-")}</span>
-    </div>\`;
+    </div>
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+      \${t.status === "failed" || t.status === "blocked" ? '<button class="tbtn" onclick="resetTask(\\'' + esc(t.id) + '\\')">↺ 重开此任务（清零重试/审计计数）</button>' : ""}
+      <span id="resetMsg" style="font:11px/1.5 sans-serif;opacity:.75"></span>
+    </div>
+    <div id="drDetail"><div class="label" style="opacity:.6;margin-top:8px">详情加载中…（Hub 模式可用）</div></div>\`;
   document.body.append(mask); document.body.append(dr);
+  DR_OPEN = id;
+  loadTaskDetail(id, true);
+}
+/* 0.13 详情四区块：提示词 / 实时日志尾 / 轮次时间线 / 最新交接（Hub 模式；随轮询刷新） */
+let DR_OPEN = null;
+function drUrl(base) {
+  return base + (MODE === "hub" && VIEW ? "?p=" + encodeURIComponent(VIEW) : "");
+}
+async function loadTaskDetail(id, full) {
+  let d;
+  try {
+    const r = await fetch(drUrl("api/task/") + encodeURIComponent(id), {cache: "no-store"});
+    if (!r.ok) throw 0;
+    d = await r.json();
+  } catch (e) {
+    if (full) {
+      const el = document.getElementById("drDetail");
+      if (el && DR_OPEN === id) el.innerHTML = '<div class="label" style="opacity:.6">详情不可用（standalone 静态快照无 API；起 Hub 后可用）</div>';
+    }
+    return;
+  }
+  if (DR_OPEN !== id) return;
+  const el = document.getElementById("drDetail");
+  if (!el) return;
+  const logEl = document.getElementById("drLog");
+  if (!full && logEl && d.log_tail != null) { logEl.textContent = d.log_tail || "（暂无输出）"; return; }
+  const runsRows = (d.runs || []).map(r =>
+    '<tr><td>#' + esc(r.round) + (r.kind === "audit" ? "（审计" + esc(r.audit_round ?? "") + "）" : "") +
+    '</td><td>' + esc(r.ts || "") + '</td><td>' + esc(String(r.exit)) +
+    '</td><td>' + esc(String(r.secs)) + 's</td><td><code>' + esc(String(r.out_tail || "").split("\\n")[0].slice(0, 80)) + '</code></td></tr>'
+  ).join("");
+  el.innerHTML =
+    '<details open><summary style="cursor:pointer;font-weight:700;margin-top:10px">提示词（最新轮全文）</summary>' +
+    '<pre style="white-space:pre-wrap;background:rgba(127,127,127,.12);padding:8px;border-radius:6px;max-height:200px;overflow:auto;font:11px/1.5 monospace">' +
+    esc(d.prompt || "（无落盘提示词——该任务尚未被无头链执行过）") + '</pre></details>' +
+    '<details open><summary style="cursor:pointer;font-weight:700;margin-top:10px">执行日志尾（实时）</summary>' +
+    '<pre id="drLog" style="white-space:pre-wrap;background:rgba(127,127,127,.12);padding:8px;border-radius:6px;max-height:220px;overflow:auto;font:11px/1.5 monospace">' +
+    esc(d.log_tail || "（暂无输出）") + '</pre></details>' +
+    '<details open><summary style="cursor:pointer;font-weight:700;margin-top:10px">轮次时间线</summary>' +
+    '<table style="width:100%;font:11px/1.6 sans-serif"><tbody>' +
+    (runsRows || '<tr><td>（无轮次记录）</td></tr>') + '</tbody></table></details>' +
+    '<div id="drJournal"><div class="label" style="opacity:.6">交接摘要加载中…</div></div>';
+  loadJournal(id);
+}
+async function loadJournal(id) {
+  let d;
+  try {
+    const r = await fetch(drUrl("api/journal"), {cache: "no-store"});
+    if (!r.ok) throw 0;
+    d = await r.json();
+  } catch (e) { return; }
+  if (DR_OPEN !== id) return;
+  const el = document.getElementById("drJournal");
+  if (!el) return;
+  if (!d.latest) { el.innerHTML = '<div class="label" style="opacity:.6;margin-top:10px">交接：尚无 HANDOFF 文档</div>'; return; }
+  el.innerHTML =
+    '<details><summary style="cursor:pointer;font-weight:700;margin-top:10px">最新交接（' + esc(d.latest.name) + '）</summary>' +
+    '<pre style="white-space:pre-wrap;background:rgba(127,127,127,.12);padding:8px;border-radius:6px;max-height:200px;overflow:auto;font:11px/1.5 monospace">' +
+    esc(d.latest.body || "") + '</pre></details>';
+}
+/* 0.13 看板写操作：重开任务 / 链清障（守护 spawn 同版本 relay.js 落地） */
+async function resetTask(id) {
+  const msg = document.getElementById("resetMsg");
+  if (!confirm("重开任务 " + id + "？（状态回 todo，attempts/审计轮次/崩溃计数清零）")) return;
+  if (msg) msg.textContent = "重开中…";
+  try {
+    const r = await fetch(drUrl("api/task/") + encodeURIComponent(id) + "/reset", {method: "POST"});
+    const d = await r.json();
+    if (msg) msg.textContent = d.ok ? "已重开（" + (d.output || "").split("\\n").slice(-1)[0].slice(0, 60) + "）" : "失败：" + (d.error || d.output || r.status);
+  } catch (e) {
+    if (msg) msg.textContent = "请求失败：" + e;
+  }
+}
+async function chainReset(name) {
+  if (!confirm("清障重启项目「" + name + "」的接力链？（预算清零、删 ALERT/残锁；链在跑会被拒绝）")) return;
+  const url = drUrl("api/chain/reset");
+  const sep = url.includes("?") ? "&" : "?";
+  try {
+    const r = await fetch(url + (VIEW ? sep + "p=" + encodeURIComponent(VIEW) : ""), {method: "POST"});
+    const d = await r.json();
+    alert(d.ok ? "链已清障，可重新 run。\\n" + (d.output || "").slice(-200) : "失败：" + (d.error || d.output || r.status));
+  } catch (e) {
+    alert("请求失败：" + e);
+  }
 }
 function renderBoard(d) {
   const gates = d.gates || {};
@@ -445,6 +592,34 @@ async function stopHub() {
 /* ---------- 主循环 ---------- */
 let SHELL_BUILT = false;
 let looping = false;
+/* 0.13 断连可见化：守护死亡后页面不再是「静默停在最后一帧」——
+   顶部红横幅 + 指数退避重试（5s→60s 封顶），恢复即消。 */
+let FAILS = 0;
+let RETRY_MS = 5000;
+let TICK = null;
+let LAST_OK = null;
+function setTick(ms) {
+  if (TICK) clearInterval(TICK);
+  TICK = setInterval(loop, ms);
+}
+function connBanner(show, text) {
+  let el = document.getElementById("connBanner");
+  if (show) {
+    const ts = LAST_OK ? new Date(LAST_OK).toLocaleTimeString() : "—";
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "connBanner";
+      el.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99;" +
+        "background:#b3261e;color:#fff;padding:8px 16px;font:13px/1.5 sans-serif;" +
+        "text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.3)";
+      document.body.appendChild(el);
+    }
+    el.textContent = text + "（最后成功数据 " + ts + "）";
+    el.style.display = "block";
+  } else if (el) {
+    el.style.display = "none";
+  }
+}
 async function loop() {
   if (STOPPED || looping) return;
   looping = true;
@@ -466,14 +641,26 @@ async function loop() {
       if (d) { DATA = d; base = Date.now(); renderBoard(DATA); }
     }
     renderNav();
+    // 抽屉开着：轻量刷新实时日志尾（不动开合状态）
+    if (DR_OPEN) loadTaskDetail(DR_OPEN, false);
+    // 成功：复位失败计数与退避节奏，横幅即消
+    if (FAILS > 0) connBanner(false);
+    FAILS = 0;
+    LAST_OK = Date.now();
+    if (RETRY_MS !== 5000) { RETRY_MS = 5000; setTick(5000); }
   } catch (e) {
-    // 首帧取数竞态/瞬时失败：给出可见提示，5s 后自动重试，不留空白主区
+    FAILS++;
+    RETRY_MS = Math.min(RETRY_MS * 2, 60000);
+    connBanner(true, "看板服务断连（第 " + FAILS + " 次），" + Math.round(RETRY_MS / 1000) + " 秒后自动重试…");
+    setTick(RETRY_MS);
+    // 首帧取数竞态/瞬时失败：给出可见提示，不留空白主区
     const m = document.getElementById("main");
     if (m && !m.innerHTML.trim())
-      m.innerHTML = '<div class="panel" style="margin-top:24px">看板数据取数失败，5 秒后自动重试…</div>';
+      m.innerHTML = '<div class="panel" style="margin-top:24px">看板数据取数失败，自动重试中…</div>';
   } finally { looping = false; }
 }
 loop();
+setTick(5000);
 setInterval(() => {
   if (STOPPED || !VIEW && MODE !== "standalone") return;
   if (DATA.heartbeat_age != null) {

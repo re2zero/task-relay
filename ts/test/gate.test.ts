@@ -175,3 +175,164 @@ test("discoverAllProjects：同名不同目录的项目互不遮蔽，注册条�
     fs.rmSync(regDir, { recursive: true, force: true });
   }
 });
+
+// --------------------------------------------------------------------------- #
+// 0.13 T5：next-task 执行通道钉死（mode 分流）                                  #
+// --------------------------------------------------------------------------- #
+
+import * as cli from "../src/relay_core/cli.js";
+
+function seedOne(title: string, verify = "true"): void {
+  const doc = plan.newPlanDoc("T5 演练");
+  plan.addTask(doc, title, null, verify);
+  plan.savePlan(doc);
+}
+
+function captureStdout(fn: () => unknown): string {
+  const chunks: string[] = [];
+  const orig = console.log;
+  console.log = (...a: unknown[]) => chunks.push(a.join(" "));
+  try {
+    fn();
+  } finally {
+    console.log = orig;
+  }
+  return chunks.join("\n");
+}
+
+test("next-task：mode=local 返回现行领取文案", async () => {
+  seedOne("本地任务");
+  const out = await new Promise<string>((resolve) => {
+    const orig = console.log;
+    const chunks: string[] = [];
+    console.log = (...a: unknown[]) => chunks.push(a.join(" "));
+    cli.cmdNextTask(["--mode", "local"], null).then(() => {
+      console.log = orig;
+      resolve(chunks.join("\n"));
+    });
+  });
+  assert.match(out, /【接力·下一任务】/);
+  assert.match(out, /task claim T1/);
+});
+
+test("next-task：headless 受限环境回退本地指引并注明（不真拉链）", async () => {
+  seedOne("受限任务");
+  process.env.RELAY_NO_SPAWN = "1";
+  try {
+    const out = await new Promise<string>((resolve) => {
+      const orig = console.log;
+      const chunks: string[] = [];
+      console.log = (...a: unknown[]) => chunks.push(a.join(" "));
+      cli.cmdNextTask(["--mode", "headless"], null).then(() => {
+        console.log = orig;
+        resolve(chunks.join("\n"));
+      });
+    });
+    assert.match(out, /task claim T1/);
+    assert.match(out, /回退本地指引/);
+  } finally {
+    delete process.env.RELAY_NO_SPAWN;
+  }
+});
+
+test("next-task：headless 链忙返回「链已在跑」且本会话不实施", async () => {
+  seedOne("忙链任务");
+  assert.equal(st.tryFileLock("chain.lock"), true);
+  try {
+    const out = await new Promise<string>((resolve) => {
+      const orig = console.log;
+      const chunks: string[] = [];
+      console.log = (...a: unknown[]) => chunks.push(a.join(" "));
+      cli.cmdNextTask(["--mode", "headless"], null).then(() => {
+        console.log = orig;
+        resolve(chunks.join("\n"));
+      });
+    });
+    assert.match(out, /链已在跑/);
+    assert.match(out, /不要实施/);
+    // 任务保持 todo：认领权归 runner
+    assert.equal(plan.loadPlan()!.tasks[0].status, "todo");
+  } finally {
+    st.releaseFileLock("chain.lock");
+  }
+});
+
+test("next-task：非法 mode 报用法错", async () => {
+  seedOne("非法任务");
+  await assert.rejects(
+    () => cli.cmdNextTask(["--mode", "bogus"], null),
+    /用法/,
+  );
+});
+
+// --------------------------------------------------------------------------- #
+// 0.13 T8：失败重开一条龙（task reset 全清 / chain reset 清障）                 #
+// --------------------------------------------------------------------------- #
+
+test("task reset：failed 任务全清（attempts/审计/崩溃/租约/结果归零）", async () => {
+  const doc = plan.newPlanDoc("T8 演练");
+  plan.addTask(doc, "反复失败的任务", null, "false");
+  plan.savePlan(doc);
+  // 造残留：两轮失败 + 审计 blocked + 崩溃计数 + 残租约
+  const d1 = plan.loadPlan()!;
+  const t = plan.findTask(d1, "T1")!;
+  t.status = "failed"; t.attempts = 2;
+  t.audit = { status: "fail", notes: "第2轮审计不过", rounds: 3 };
+  t.crash_count = 2;
+  t.claimed_by = "ghost"; t.claimed_at = "2026-01-01T00:00:00+08:00";
+  t.result = { exit: 1, tail: "FAILED" };
+  plan.savePlan(d1);
+  // next-task 此时不应给出（attempts 耗尽）
+  assert.equal(plan.nextActionable(plan.loadPlan()!), null);
+  await cli.cmdTask(["reset", "T1"], null);
+  const d2 = plan.loadPlan()!;
+  const t2 = plan.findTask(d2, "T1")!;
+  assert.equal(t2.status, "todo");
+  assert.equal(t2.attempts, 0);
+  assert.equal(t2.crash_count, 0);
+  assert.deepEqual(t2.audit, { status: "none", notes: "", rounds: 0 });
+  assert.equal(t2.claimed_by, null);
+  assert.equal(t2.result, null);
+  // 重置后 next-task 重新可取
+  assert.equal(plan.nextActionable(plan.loadPlan()!)!.id, "T1");
+});
+
+test("task todo：轻量重开也清残留（对齐 reset 语义）", async () => {
+  const doc = plan.newPlanDoc("T8b 演练");
+  plan.addTask(doc, "todo 清理任务", null, "true");
+  plan.savePlan(doc);
+  const d1 = plan.loadPlan()!;
+  const t = plan.findTask(d1, "T1")!;
+  t.status = "blocked"; t.attempts = 1;
+  t.audit = { status: "fail", notes: "", rounds: 9 };
+  plan.savePlan(d1);
+  await cli.cmdTask(["todo", "T1"], null);
+  const t2 = plan.findTask(plan.loadPlan()!, "T1")!;
+  assert.equal(t2.status, "todo");
+  assert.equal(t2.attempts, 0);
+  assert.equal((t2.audit as any).rounds, 0);
+});
+
+test("chain reset：预算/ALERT/残锁全清，run 可再启动", async () => {
+  const doc = plan.newPlanDoc("T8c 演练");
+  plan.addTask(doc, "预算熔断后的任务", null, "true");
+  plan.savePlan(doc);
+  const d1 = plan.loadPlan()!;
+  d1.budget.used_rounds = d1.budget.max_rounds;
+  d1.budget.used_restarts = 3;
+  plan.savePlan(d1);
+  writeRelayFile("ALERT.md", "连续重启无进展");
+  // 预算熔断：run 启动即退（无锁状态；死进程残锁经 flock 语义天然不忙，无需造）
+  process.env.RELAY_AGENT_CMD = "true";
+  assert.equal(await runner.cmdRun(["--once"], null), runner.EXIT_BUDGET);
+  // 清障
+  await cli.cmdChain(["reset"], null);
+  const d2 = plan.loadPlan()!;
+  assert.equal(d2.budget.used_rounds, 0);
+  assert.equal(d2.budget.used_restarts, 0);
+  assert.ok(!fs.existsSync(path.join(st.relayDir(), "ALERT.md")));
+  assert.ok(!fs.existsSync(path.join(st.relayDir(), "chain.lock")));
+  // 清障后 run 可正常跑完（任务 true 过 → EXIT_DONE）
+  const rc = await runner.cmdRun(["--once"], null);
+  assert.equal(rc, runner.EXIT_DONE);
+});

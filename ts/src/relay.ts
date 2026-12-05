@@ -130,11 +130,13 @@ const TABLE: Record<string, Command> = {
   complete: cli.cmdComplete,
   task: cli.cmdTask,
   "next-task": cli.cmdNextTask,
+  doctor: cli.cmdDoctor,
   verify: cli.cmdVerify,
   migrate: cli.cmdMigrate,
   audit: audit.cmdAudit,
   run: runner.cmdRun,
   watchdog: cli.cmdWatchdog,
+  chain: cli.cmdChain,
 };
 
 async function main(): Promise<void> {

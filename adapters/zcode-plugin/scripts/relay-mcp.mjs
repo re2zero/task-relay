@@ -52,11 +52,23 @@ const TOOLS = {
   },
   relay_next_task: {
     description:
-      "会话接力：解析依赖，给出下一个可执行任务与领取指引（含认领命令）。开始新工作前先调它。" +
+      "会话接力：解析依赖取下一任务。默认（headless）把任务转给无人值守链执行并返回确认——" +
+      "**返回「已转无头链」时当前会话绝不要实施该任务**，看进度看 board.html；" +
+      "小修要就地干才传 mode=\"local\"（返回领取指引，当前会话 claim 后实施）。" +
       "输出「计划未过门禁」时禁止开工：先走 relay_new 流程并由用户放行。",
-    inputSchema: { type: "object", properties: { project_root: { ...str } } },
-    tool: () => ["next-task"],
-    timeoutMs: 15_000,
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: {
+          type: "string",
+          enum: ["headless", "local"],
+          description: "headless=转无头链（默认）；local=当前会话领取实施",
+        },
+        project_root: { ...str },
+      },
+    },
+    tool: (a) => ["next-task", ...(a.mode ? ["--mode", a.mode] : [])],
+    timeoutMs: 30_000,
   },
   relay_new: {
     description:
@@ -122,17 +134,23 @@ const TOOLS = {
   },
   relay_task_claim: {
     description:
-      "会话接力：CAS 认领任务（租约防并发会话重复做）。被他人持有时会拒绝并报持有人；仅确认对方已死才传 force。",
+      "会话接力：CAS 认领任务（租约防并发会话重复做）。被他人持有时会拒绝并报持有人；仅确认对方已死才传 force。" +
+      "认领人默认记 mcp: 前缀（看板可区分 MCP 认领与无人值守 runner 认领），可用 claim_by 覆盖。",
     inputSchema: {
       type: "object",
       properties: {
         task_id: { ...str, description: "任务 id，如 T1" },
+        claim_by: { ...str, description: "认领人标签（缺省 mcp）" },
         force: { type: "boolean", description: "强制抢占（慎用）" },
         project_root: { ...str },
       },
       required: ["task_id"],
     },
-    tool: (a) => ["task", "claim", a.task_id, ...(a.force ? ["--force"] : [])],
+    tool: (a) => [
+      "task", "claim", a.task_id,
+      "--by", a.claim_by || "mcp",
+      ...(a.force ? ["--force"] : []),
+    ],
     timeoutMs: 15_000,
   },
   relay_task_verify: {
@@ -145,6 +163,32 @@ const TOOLS = {
     },
     tool: (a) => ["task", "verify", a.task_id],
     timeoutMs: 600_000,
+  },
+  relay_task_reset: {
+    description:
+      "会话接力：一条龙重开失败/受阻任务——回 todo 并清零 attempts/审计轮次/崩溃计数/租约/验收结果。" +
+      "失败耗尽（attempts≥2）的任务 next-task 不再给出时，用它重置后再战；看板任务抽屉里也有同款按钮。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task_id: { ...str, description: "任务 id，如 T1" },
+        project_root: { ...str },
+      },
+      required: ["task_id"],
+    },
+    tool: (a) => ["task", "reset", a.task_id],
+    timeoutMs: 15_000,
+  },
+  relay_chain_reset: {
+    description:
+      "会话接力：链清障重启——预算熔断（used_rounds 满）/无进展熔断/watchdog ALERT 后 run 启动即退时，" +
+      "一条命令清零预算与重启计数、删 ALERT/残锁/心跳，恢复可 run。链在跑时会被拒绝（先等停或处置）。",
+    inputSchema: {
+      type: "object",
+      properties: { project_root: { ...str } },
+    },
+    tool: () => ["chain", "reset"],
+    timeoutMs: 30_000,
   },
   relay_task_set: {
     description:
@@ -262,6 +306,14 @@ async function callTool(name, args) {
   // 项目自报注册已下沉到 relay.js 命令出口（0.12.0）：所有工具 spawn 的 CLI 跑完
   // 都会自报（此处前置注册因「先注册后建账」的时序缺陷已删——首调必被
   // isRelayProject 静默拒收）。
+  // 0.13 自愈：每次工具调用顺带幂等拉起看板守护（模块加载时的那次只在首个会话
+  // 生效；守护中途死亡后，任意工具调用都能就地复活）。
+  try {
+    const board = await import("./relay_core/board.js");
+    await board.hubStart();
+  } catch {
+    /* 拉起失败不阻断工具调用（CLI 面照常工作） */
+  }
   return runRelay(payload, cwd, tool.timeoutMs);
 }
 

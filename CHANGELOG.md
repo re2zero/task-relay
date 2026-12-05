@@ -2,6 +2,19 @@
 
 > **版本策略（2026-11-29 起，公子定）**：插件版本号自 0.9.0 起**不随提交升级**，演进看本账本；**例外：0.9.1（2026-12-02，公子令，verify 超时修复发版）**。下方 0.8.0–0.12.0 等号码是当时的快照记录，仅作演进史查阅。
 
+## 0.13（2026-12-05，五问题改造：模型切换·看板加固·通道钉死·详情·重开）
+
+公子报告五问题，全部根因当日实证定位（含三组关键实验），按变更包 `.relay/spec/v0.13-board-and-recovery/` 双门放行实施。
+
+- **无头模型看板切换（问题 1）**：当日实验链判死全部旁门——`zcode.cjs -p` 无 `--model`（实测 `Unknown option`；npm 无官方包，镜像版文档明文不支持且版本更旧）、无环境变量、`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` 副本重定向无效（model-io 日志判据：实际请求仍走家目录配置）、app-server 虽有 model 字段但 app 会话权限无法协议层指定。**唯一权威 = 家目录 `~/.zcode/v2/provider_config.json` 的 `defaultModelSelection`**（死读，坏值静默回落——与 BitFun HANDOFF-051 互证）。落地：看板 `GET /api/models`（enabled 判定）+ `POST /api/model/select`（校验→备份保留 3 份→原子写→重读校验→失败回滚→`model-switch.log` 审计）+ 侧栏「无头模型」面板一键切换（公子拍板：改全局默认，桌面新会话同步生效）。`relay doctor` 新命令：配置生效值一览 + 模型链路诊断（当场命中宿主 `new-provider` 坏值回落现场）。
+- **看板守护加固+自愈（问题 2）**：当日实验修正调研推测——杂散请求（垃圾请求行/`OPTIONS *`/响应中途 RST/坏 URL）在 Node 20/22 全部不崩；「无响应」实为守护死亡后**前端静默冻结在最后一帧**+死亡无自动拉起。三层兜底（不赌单一根因）：守护 `uncaughtException/unhandledRejection` 不退场 + 逐请求 try/catch(500)+req/res error 监听；watchdog 每拍与 MCP 每次工具调用幂等 `hubStart()` 复活守护（`RELAY_NO_HUB=1` 逃生门）；前端断连红横幅（第 N 次+最后成功时间）+指数退避 5s→60s、恢复即消。降载：runs.jsonl/watchdog.log 尾读 64KB、audit 目录最近 20 份、`/hub.json` collect 2s 微缓存。
+- **执行通道钉死（问题 3）**：实证「转发无头」约束不存在——next-task 输出末行就是「领取→直接开工」，0.12.0 只钉了续链未钉执行通道。`next-task --mode headless|local`（缺省读 `config relay.next_task_mode`，**默认 headless**）：headless 复用 `spawnChain` 拉无头链并返回「已转无头链，当前会话不要实施」；链忙返回「链已在跑」；受限环境回退本地指引并注明。MCP `relay_next_task` 同名参数 + description 明示「返回已转无头链时当前会话绝不要实施」；MCP 认领默认 `--by mcp`（与真 runner 可区分）；relay.md/SKILL.md「直接开工」文案全部分流改写。
+- **任务详情+日志面板（问题 4）**：runner 每轮 stdout/stderr tee 落 `.relay/runs/T#-N.log`（原 inherit 直通控制台不变）+ 提示词落 `.prompt.md` + runs.jsonl 扩展 `prompt_head/out_tail/log`（stdout 结算前等待 flush 封顶 2s）。看板 `GET /api/task/<id>`（任务全量+该任务轮次线+提示词全文+日志尾）与 `GET /api/journal`（HANDOFF 列表+最新正文限 16KB）；抽屉新增四区块：提示词（折叠）/实时日志尾（doing 任务随 5s 轮询刷新）/轮次时间线/最新交接摘要。
+- **失败重开一条龙（问题 5）**：lab 全链复现重开架空（`task todo` 后 attempts 残留→二次失败耗尽→next-task 只报「受阻」无指引；audit.rounds/used_rounds 无 CLI 重置）。落地：`task reset T#` 一条龙（todo+attempts/审计轮次/崩溃计数/租约/验收结果全清）；`task todo` 对齐轻量清理；`chain reset` 清障重启（used_rounds/used_restarts 清零+删 ALERT/watchdog.json/残锁/心跳）；next-task 受阻输出附 reset 指引；MCP `relay_task_reset`/`relay_chain_reset`；看板任务抽屉「↺ 重开此任务」按钮 + 项目卡「↺ 清障重启链」按钮（守护 spawn `RELAY_CLI_PATH` 同版本 CLI 落地，chain 锁新鲜时拒绝防误杀）。
+- **健康检查防线（假完成兜底）**：结算前扫描本轮日志（尾 64KB）——`AI_APICallError/ECONNRESET/ETIMEDOUT` 等特征行 ≥5 行（config `runner.health_patterns` 可覆盖）判 `api_error`：验收「过」也作废回 todo 不置 done、不烧崩溃计数，runs.jsonl 记 `health` 字段。自报旁路封堵：`task done`/`task verify` 在审计开启时置 `audit.pending`（不静默放行），看板抽屉「未审计」徽章；无头轮提示词明示「结算归 runner，勿自行 verify/done」。
+- **测试**：155 例全绿（125 基线→155：diagnostics/board_guard/runner 落盘与健康检查/gate 通道钉死与 reset 等新用例）；hub 生命周期守护拉起 flaky 加一次重试。
+- **部署**：版本不升（0.9.1 pin），市场快照内容刷新（sync-core 三适配器一致）+ 守护重启；宿主废件清理（公子批）：`provider_config.headless.json.DEPRECATED-20261205`、`zcode-headless.sh.DEPRECATED-20261205`、`provider_config.json.bak-20261030`、`cli/config.json.bak`。
+
 ## 0.9.1 — 2026-12-02（修复：verify 超时单位）
 
 - **修复：验收超时按秒计**：`MAX_VERIFY_TIMEOUT=600` 原按毫秒直传 `spawnSync` 的 `timeout`（Node 语义）＝**0.6s**，凡超 0.6s 的验收命令（多命令串联、任何像样的测试）必被判「验收超时（>600s）」置 failed——python `subprocess.run(timeout=600)` 秒语义移植丢单位所致，无头链结算（runner settle）与 `task verify` CLI 同被殃及。修法＝只在 spawnSync 边界换算 `timeoutSecs * 1000`（对齐 `audit.ts` `GIT_TIMEOUT * 1000` 先例），对外语义与文案不变。回归：新增「默认超时按秒计」用例（`sleep 1.5` 默认超时下必须通过；旧 `timeout=1` 用例在两种单位下都红，拦不住此 bug）。全量 125 绿、e2e 35/35、sync-core --check 三适配器一致；前后对照实证见 `.relay/findings.md` 2026-12-02 两条。

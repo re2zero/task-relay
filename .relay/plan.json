@@ -1,8 +1,19 @@
 {
   "version": 2,
   "project": "session-relay",
-  "created": "2026-11-27T23:09:15+08:00",
-  "updated": "2026-11-28T21:11:21+08:00",
+  "created": "2026-12-05T10:59:34+08:00",
+  "updated": "2026-12-05T11:45:42+08:00",
+  "stage": "done",
+  "gates": {
+    "proposal": "approved",
+    "plan": "approved"
+  },
+  "constitution": ".relay/CONSTITUTION.md",
+  "spec": ".relay/spec/v0.13-board-and-recovery/",
+  "budget": {
+    "max_rounds": 40,
+    "max_restarts": 3
+  },
   "milestones": [
     {
       "id": "M1 流水线基建",
@@ -14,35 +25,38 @@
   "tasks": [
     {
       "id": "T1",
-      "title": "T1 账本 v2：schema 增量+task add 新字段+规划期 lint",
+      "title": "T1 配置schema定稿+relay段+doctor模型链路诊断",
       "milestone": "M1 流水线基建",
       "status": "done",
       "depends": [],
       "verify": {
         "type": "shell",
-        "cmd": "python3 -m unittest tests.test_plan_v2 -v 2>&1 | tail -3 && python3 core/relay.py task lint"
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
       },
-      "attempts": 1,
-      "claimed_by": null,
-      "claimed_at": null,
-      "result": {
-        "exit": 0,
-        "tail": "Ran 11 tests in 1.325s\n\nOK\n任务账本 lint：10 个任务，0 个错误，0 个警告\n未发现问题。\n"
-      },
-      "created": "2026-11-27T23:09:15+08:00",
-      "updated": "2026-11-27T23:22:55+08:00",
-      "deliver": [],
+      "deliver": [
+        "ts/src/relay_core/cli.ts",
+        "README.md"
+      ],
       "cleanup": "rm -rf .relay/work/T1/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
+      "crash_count": 0,
+      "attempts": 1,
+      "claimed_by": null,
+      "claimed_at": null,
+      "result": {
+        "exit": 0,
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 6720.969065\n"
+      },
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:13:31+08:00"
     },
     {
       "id": "T2",
-      "title": "T2 spec 变更包+constitution+门禁状态机+/relay new|approve",
+      "title": "T2 看板守护加固：异常兜底+watchdog/MCP幂等hubStart+尾部读+微缓存",
       "milestone": "M1 流水线基建",
       "status": "done",
       "depends": [
@@ -50,356 +64,300 @@
       ],
       "verify": {
         "type": "shell",
-        "cmd": "python3 -m unittest tests.test_spec -v 2>&1 | tail -3"
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
       },
-      "attempts": 1,
-      "claimed_by": null,
-      "claimed_at": null,
-      "result": {
-        "exit": 0,
-        "tail": "Ran 10 tests in 1.693s\n\nOK\n"
-      },
-      "created": "2026-11-27T23:09:15+08:00",
-      "updated": "2026-11-27T23:39:51+08:00",
-      "deliver": [],
+      "deliver": [
+        "ts/src/relay_core/board.ts",
+        "ts/src/relay_hub_daemon.ts",
+        "ts/src/relay_core/watchdog.ts"
+      ],
       "cleanup": "rm -rf .relay/work/T2/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
-    },
-    {
-      "id": "T3",
-      "title": "T3 runner L1 加固：轮级超时+崩溃分离计数退避+心跳+预算熔断",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [
-        "T1"
-      ],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest tests.test_runner_guard -v 2>&1 | tail -3"
-      },
-      "attempts": 1,
+      "crash_count": 0,
+      "attempts": 4,
       "claimed_by": null,
       "claimed_at": null,
       "result": {
         "exit": 0,
-        "tail": "Ran 9 tests in 4.195s\n\nOK\n"
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 7290.2541\n"
       },
-      "created": "2026-11-27T23:09:15+08:00",
-      "updated": "2026-11-27T23:47:51+08:00",
-      "deliver": [],
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:19:39+08:00"
+    },
+    {
+      "id": "T3",
+      "title": "T3 看板模型接口：GET/api/models+POST/api/model/select备份原子写+UI模型面板",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T2"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
+      },
+      "deliver": [
+        "ts/src/relay_core/board.ts",
+        "ts/src/relay_core/board_html.ts"
+      ],
       "cleanup": "rm -rf .relay/work/T3/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
-    },
-    {
-      "id": "T4",
-      "title": "T4 权限策略闸：PreToolUse/PermissionRequest 钩子 deny 白名单",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest tests.test_guard -v 2>&1 | tail -3"
-      },
+      "crash_count": 0,
       "attempts": 1,
       "claimed_by": null,
       "claimed_at": null,
       "result": {
         "exit": 0,
-        "tail": "Ran 15 tests in 0.709s\n\nOK\n"
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 7305.4764\n"
       },
-      "created": "2026-11-27T23:09:15+08:00",
-      "updated": "2026-11-27T23:22:55+08:00",
-      "deliver": [],
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:28:58+08:00"
+    },
+    {
+      "id": "T4",
+      "title": "T4 前端断连横幅+指数退避轮询+最后成功时间显示",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T2"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
+      },
+      "deliver": [
+        "ts/src/relay_core/board_html.ts"
+      ],
       "cleanup": "rm -rf .relay/work/T4/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
-    },
-    {
-      "id": "T5",
-      "title": "T5 审计轮：独立会话质量门+打回结算+audit_rounds 上限",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [
-        "T1",
-        "T3"
-      ],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest tests.test_audit -v 2>&1 | tail -3"
-      },
+      "crash_count": 0,
       "attempts": 1,
       "claimed_by": null,
       "claimed_at": null,
       "result": {
         "exit": 0,
-        "tail": "[chain] done 尾检：T1 有 2 个裸文件（不在 deliver），人工确认归属：\n  ?? src/\n  ?? stray.bin\n"
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 7312.808615\n"
       },
-      "created": "2026-11-27T23:09:37+08:00",
-      "updated": "2026-11-27T23:56:54+08:00",
-      "deliver": [],
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:30:09+08:00"
+    },
+    {
+      "id": "T5",
+      "title": "T5 next-task mode分流默认headless转无头链+MCP认领mcp:前缀+文案改写",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T1"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
+      },
+      "deliver": [
+        "ts/src/relay_core/cli.ts",
+        "adapters/zcode-plugin/scripts/relay-mcp.mjs"
+      ],
       "cleanup": "rm -rf .relay/work/T5/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
-    },
-    {
-      "id": "T6",
-      "title": "T6 watchdog：心跳判据+休眠免疫+systemd install+ALERT",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [
-        "T3"
-      ],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest tests.test_watchdog -v 2>&1 | tail -3"
-      },
-      "attempts": 2,
+      "crash_count": 0,
+      "attempts": 1,
       "claimed_by": null,
       "claimed_at": null,
       "result": {
         "exit": 0,
-        "tail": "Ran 27 tests in 2.272s\n\nOK\n"
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 7298.366484\n"
       },
-      "created": "2026-11-27T23:09:37+08:00",
-      "updated": "2026-11-27T23:56:54+08:00",
-      "deliver": [],
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:23:20+08:00"
+    },
+    {
+      "id": "T6",
+      "title": "T6 runner详情落盘：runs/T#-N.log+runs.jsonl扩展prompt_head/out_tail+stdio查实",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [],
+      "verify": {
+        "type": "shell",
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
+      },
+      "deliver": [
+        "ts/src/relay_core/runner.ts"
+      ],
       "cleanup": "rm -rf .relay/work/T6/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
-    },
-    {
-      "id": "T7",
-      "title": "T7 看板渲染器：board.md+board.html 双输出+结算侧刷新接线",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [
-        "T1"
-      ],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest tests.test_board -v 2>&1 | tail -3"
-      },
+      "crash_count": 0,
       "attempts": 1,
       "claimed_by": null,
       "claimed_at": null,
       "result": {
         "exit": 0,
-        "tail": "Ran 4 tests in 0.791s\n\nOK\n"
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 6771.356521\n"
       },
-      "created": "2026-11-27T23:09:37+08:00",
-      "updated": "2026-11-27T23:40:02+08:00",
-      "deliver": [],
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:02:07+08:00"
+    },
+    {
+      "id": "T7",
+      "title": "T7 看板详情API：/api/task/<id>+<api>/journal+抽屉四区块（提示词/日志尾/轮次/交接）",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T6",
+        "T2"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
+      },
+      "deliver": [
+        "ts/src/relay_core/board.ts",
+        "ts/src/relay_core/board_html.ts"
+      ],
       "cleanup": "rm -rf .relay/work/T7/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
-    },
-    {
-      "id": "T8",
-      "title": "T8 session-tool 通道：capabilities+交接/Stop 指引文案+profile 更新",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [
-        "T1"
-      ],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest tests.test_sessiontool -v 2>&1 | tail -3 && bash tools/sync-core.sh --check"
-      },
+      "crash_count": 0,
       "attempts": 1,
       "claimed_by": null,
       "claimed_at": null,
       "result": {
         "exit": 0,
-        "tail": "Ran 9 tests in 0.184s\n\nOK\ncore 与各适配器一致\n"
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 7688.538027\n"
       },
-      "created": "2026-11-27T23:09:37+08:00",
-      "updated": "2026-11-27T23:40:34+08:00",
-      "deliver": [],
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:32:33+08:00"
+    },
+    {
+      "id": "T8",
+      "title": "T8 失败重开一条龙：task reset+chain reset+next-task指引+看板重开/清障按钮",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T3",
+        "T7"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
+      },
+      "deliver": [
+        "ts/src/relay_core/plan.ts",
+        "ts/src/relay_core/cli.ts",
+        "ts/src/relay_core/board.ts"
+      ],
       "cleanup": "rm -rf .relay/work/T8/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
-    },
-    {
-      "id": "T9",
-      "title": "T9 测试横切：新模块单测齐+golden 重生成+CI 绿",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [
-        "T2",
-        "T3",
-        "T4",
-        "T5",
-        "T6",
-        "T7",
-        "T8"
-      ],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest discover tests -v 2>&1 | tail -5 && bash tools/sync-core.sh --check"
-      },
+      "crash_count": 0,
       "attempts": 1,
       "claimed_by": null,
       "claimed_at": null,
       "result": {
         "exit": 0,
-        "tail": "\nOK\n[chain] done 尾检：T1 有 2 个裸文件（不在 deliver），人工确认归属：\n  ?? src/\n  ?? stray.bin\ncore 与各适配器一致\n"
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 7326.094996\n"
       },
-      "created": "2026-11-27T23:09:43+08:00",
-      "updated": "2026-11-28T00:11:20+08:00",
-      "deliver": [],
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:02:07+08:00"
+    },
+    {
+      "id": "T9",
+      "title": "T9 健康检查防线：API错误特征轮作废+自报done/verify审计门封堵+提示词补结算条款",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T6",
+        "T5"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
+      },
+      "deliver": [
+        "ts/src/relay_core/runner.ts",
+        "ts/src/relay_core/cli.ts",
+        "ts/src/relay_core/audit.ts"
+      ],
       "cleanup": "rm -rf .relay/work/T9/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
-    },
-    {
-      "id": "T10",
-      "title": "T10 E2E 演练+文档：relay-lab 全链+杀链演练+权限闸演练+README/PROTOCOL 更新",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [
-        "T9"
-      ],
-      "verify": {
-        "type": "shell",
-        "cmd": "bash tests/e2e_pipeline.sh 2>&1 | tail -5"
-      },
+      "crash_count": 0,
       "attempts": 1,
       "claimed_by": null,
       "claimed_at": null,
       "result": {
         "exit": 0,
-        "tail": "  [PASS] watchdog install dry-run 生成 timer\n  [PASS] unit 携带 PATH（node 解析）\n== [7/7] 演练完成 ==\n\nE2E 结果：35 项通过，0 失败（临时 lab 已自清理）\n"
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 7292.275808\n"
       },
-      "created": "2026-11-27T23:09:43+08:00",
-      "updated": "2026-11-28T00:21:31+08:00",
-      "deliver": [],
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:39:23+08:00"
+    },
+    {
+      "id": "T10",
+      "title": "T10 文档对齐PROTOCOL/README/ADAPTERS/CHANGELOG+市场快照部署+守护重启",
+      "milestone": "M1 流水线基建",
+      "status": "done",
+      "depends": [
+        "T3",
+        "T4",
+        "T5",
+        "T7",
+        "T8",
+        "T9"
+      ],
+      "verify": {
+        "type": "shell",
+        "cmd": "cd ts && npm test 2>&1 | tail -5"
+      },
+      "deliver": [
+        "PROTOCOL.md",
+        "README.md",
+        "CHANGELOG.md"
+      ],
       "cleanup": "rm -rf .relay/work/T10/",
       "audit": {
         "status": "none",
         "notes": "",
         "rounds": 0
       },
-      "crash_count": 0
-    },
-    {
-      "id": "T11",
-      "title": "T11 看板 v2：重甲渲染器(内联JSON+JS活刷新+阶段流水条+任务卡墙)+board serve 本地服务",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest tests.test_board 2>&1 | tail -2"
-      },
-      "deliver": [],
-      "cleanup": "rm -rf .relay/work/T11/",
-      "audit": {
-        "status": "none",
-        "notes": "",
-        "rounds": 0
-      },
       "crash_count": 0,
-      "attempts": 0,
+      "attempts": 1,
       "claimed_by": null,
       "claimed_at": null,
-      "result": null,
-      "created": "2026-11-28T00:53:05+08:00",
-      "updated": "2026-11-28T00:53:06+08:00"
-    },
-    {
-      "id": "T12",
-      "title": "T12 看板 v3：Hub 守护服务(自动发现多项目+总览墙+?p 切换)+board start/stop/status 守护化+泳道kanban+任务详情抽屉+预算条",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest tests.test_board tests.test_board_hub 2>&1 | tail -2"
+      "result": {
+        "exit": 0,
+        "tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 7287.445753\n"
       },
-      "deliver": [],
-      "cleanup": "rm -rf .relay/work/T12/",
-      "audit": {
-        "status": "none",
-        "notes": "",
-        "rounds": 0
-      },
-      "crash_count": 0,
-      "attempts": 0,
-      "claimed_by": null,
-      "claimed_at": null,
-      "result": null,
-      "created": "2026-11-28T01:05:46+08:00",
-      "updated": "2026-11-28T01:05:46+08:00"
-    },
-    {
-      "id": "T13",
-      "title": "T13 看板 v3.1：侧栏项目导航+总览页停止服务按钮(POST /api/stop 受控停机)+主题三态(系统/深/浅)对齐 ZCode 风格",
-      "milestone": "M1 流水线基建",
-      "status": "done",
-      "depends": [],
-      "verify": {
-        "type": "shell",
-        "cmd": "python3 -m unittest tests.test_board tests.test_board_hub 2>&1 | tail -2"
-      },
-      "deliver": [],
-      "cleanup": "rm -rf .relay/work/T13/",
-      "audit": {
-        "status": "none",
-        "notes": "",
-        "rounds": 0
-      },
-      "crash_count": 0,
-      "attempts": 0,
-      "claimed_by": null,
-      "claimed_at": null,
-      "result": null,
-      "created": "2026-11-28T12:46:15+08:00",
-      "updated": "2026-11-28T12:46:15+08:00"
+      "created": "2026-12-05T11:02:07+08:00",
+      "updated": "2026-12-05T11:42:17+08:00"
     }
-  ],
-  "stage": "done",
-  "gates": {
-    "proposal": "approved",
-    "plan": "approved"
-  },
-  "constitution": ".relay/CONSTITUTION.md",
-  "spec": ".relay/spec/v1-autopilot/",
-  "budget": {
-    "max_rounds": 40,
-    "max_restarts": 3
-  }
+  ]
 }

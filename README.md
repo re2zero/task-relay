@@ -41,8 +41,11 @@ node relay.js migrate                 # 旧 PLAN.md → plan.json 任务账本
 node relay.js task add "实现登录" --verify "pytest tests/test_login.py -q" \
     --m M2 --depends T1,T2 --deliver src/login.py --cleanup "rm -rf .relay/work/T3/"
 node relay.js task lint                # 依赖环/未知依赖/无验收/交付交集/粒度
-node relay.js next-task                # 依赖解析出的下一个可做任务
+node relay.js next-task                # 下一任务（缺省转无头链执行；--mode local 才就地领取）
 node relay.js task claim T1 && node relay.js task verify T1
+node relay.js task reset T1            # 失败任务一条龙重开（清零 attempts/审计轮次/崩溃计数）
+node relay.js chain reset              # 熔断/ALERT 后清障重启（预算清零+删 ALERT/残锁）
+node relay.js doctor                   # 配置生效值一览 + 模型链路诊断
 node relay.js run --max 8              # 无人值守：认领→执行→验收→熔断
 ```
 
@@ -101,7 +104,7 @@ node <仓库>/ts/dist/src/relay.js watchdog reset       # 人工修复后清 ALE
 
 ### 审计质量门与权限闸
 
-- **审计轮**：`audit.enabled` 缺省 **false**（保持旧行为）。开启后，每个 shell 验收通过的任务再起一轮独立无头审计会话（提示词 = 验收标准 + 宪法清单 + deliver + git 裸文件；结论首行 `PASS`/`FAIL`，无有效结论按 FAIL）。FAIL → 任务回 `todo` 并把意见注入下轮简报；`audit.rounds > audit.max_rounds`（缺省 2，即第 3 次 FAIL）→ blocked + ALERT。结论落 `.relay/audit/<T#>-N.md`；手动重审 `relay.js audit T1`。**审计模型跟随宿主 CLI 默认**（不硬编码模型）。
+- **审计轮**：`audit.enabled` 缺省 **false**（保持旧行为）。开启后，每个 shell 验收通过的任务再起一轮独立无头审计会话（提示词 = 验收标准 + 宪法清单 + deliver + git 裸文件；结论首行 `PASS`/`FAIL`，无有效结论按 FAIL）。FAIL → 任务回 `todo` 并把意见注入下轮简报；`audit.rounds > audit.max_rounds`（缺省 2，即第 3 次 FAIL）→ blocked + ALERT。结论落 `.relay/audit/<T#>-N.md`；手动重审 `relay.js audit T1`。**审计模型跟随宿主 CLI 默认**（CLI `-p` 死读家目录 `provider_config.json` 的 `defaultModelSelection`，无按运行指定模型入口；看板「无头模型」面板可一键切换全局默认，写前自动备份）。审计开启时自报 `task done`/`task verify` 置 `audit.pending` 不静默放行；结算前健康检查（`runner.health_patterns` 命中 ≥5 行）判假完成作废回 todo。
 - **权限策略闸**：`PreToolUse`/`PermissionRequest` 钩子对 shell 工具命令做确定性 deny——`rm -rf` 绝对路径/家目录/通配、`sudo rm`、`mkfs`、`dd if=`、`git push --force`、`git reset --hard`、`git clean -f`、直写块设备、`shutdown/reboot/poweroff/halt`。项目可在 `.relay/config.json` 用 `guard.extra_rules` / `guard.exempt` / `guard.tools` 追加规则、豁免或声明额外 shell 工具名；配置文件损坏只影响项目自定义层，内置禁区照常生效。
 - **权限入口**：ZCode **没有可版本化的项目级权限配置文件**，权限由 CLI `--mode` 或会话内 `/mode` 决定（无头 `-p` 缺省 yolo）；若宿主要求逐工具确认，无人值守链会停在授权上，这是环境配置问题而不是链的 bug。
 
@@ -112,7 +115,9 @@ node <仓库>/ts/dist/src/relay.js watchdog reset       # 人工修复后清 ALE
   "runner": {
     "round_timeout_secs": 7200,
     "round_idle_timeout_secs": 900,
-    "backoff_secs": [30, 120, 300]
+    "backoff_secs": [30, 120, 300],
+    "agent_cmd": null,
+    "health_patterns": ["AI_APICallError", "ECONNRESET", "ETIMEDOUT", "upstream request failed", "provider .* unavailable"]
   },
   "watchdog": {
     "heartbeat_stale_secs": 600,
@@ -122,6 +127,7 @@ node <仓库>/ts/dist/src/relay.js watchdog reset       # 人工修复后清 ALE
     "service_path": null
   },
   "audit": { "enabled": false, "max_rounds": 2 },
+  "relay": { "next_task_mode": "headless" },
   "guard": {
     "extra_rules": [{"id": "no-drop-db", "pattern": "dropdb\\b", "reason": "删库（项目禁区）"}],
     "exempt": ["rm -rf \\.relay/work/"],
@@ -129,6 +135,10 @@ node <仓库>/ts/dist/src/relay.js watchdog reset       # 人工修复后清 ALE
   }
 }
 ```
+
+- `runner.agent_cmd`：整条无头命令模板覆盖（等价 `RELAY_AGENT_CMD` 环境变量收进配置；上游 CLI 支持 `--model` 后可在此注入）。
+- `runner.health_patterns`：结算健康检查的特征正则（命中行 ≥5 判假完成作废，见 0.13）。
+- `relay.next_task_mode`：`next-task` 缺省模式，`headless`（默认，转无头链）｜`local`（当前会话就地实施）。
 
 `budget.max_rounds` / `used_rounds` / `max_restarts` / `used_restarts` 在 `.relay/plan.json` 账本内（`task add` 自动建，缺省 40/0/3/0），`stage` / `gates` / `constitution` 也在账本内。`config.json` 缺失或损坏一律按空配置处理。
 
